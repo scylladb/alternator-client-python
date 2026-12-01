@@ -13,35 +13,35 @@ const dry = load('.github/workflows/release-dry-run.yml');
 const validate = load('.github/actions/release-validate/action.yml');
 const prepare = load('.github/actions/release-prepare/action.yml');
 
-test('workflows expose required versions, bounded skipping, and one serialized protected job', () => {
-  assert.deepEqual(Object.keys(production.on.workflow_dispatch.inputs), ['version', 'skip-tests']);
-  assert.equal(production.on.workflow_dispatch.inputs['skip-tests'].default, false);
-  assert.deepEqual(Object.keys(dry.on.workflow_dispatch.inputs), ['version']);
-  for (const workflow of [production, dry]) {
-    assert.equal(workflow.on.workflow_dispatch.inputs.version.required, true);
-    assert.equal(workflow.concurrency, undefined);
-    assert.deepEqual(Object.keys(workflow.jobs), ['validate', 'release']);
-    const {validate: checks, release} = workflow.jobs;
-    assert.equal(checks.environment, undefined);
-    assert.equal(checks.permissions.contents, 'read');
-    assert.equal(checks.permissions['id-token'], undefined);
-    assert.ok(!JSON.stringify(checks).includes('secrets.'));
-    assert.equal(checks.outputs.baseline, '${{ steps.validate.outputs.baseline }}');
-    assert.equal(release.needs, 'validate');
-    assert.equal(release.environment, 'release');
-    assert.deepEqual(release.concurrency, {group: 'alternator-python-release', 'cancel-in-progress': false});
-    assert.equal(release.permissions['id-token'], 'write');
-    assert.equal(release.steps[0].with.ref, '${{ needs.validate.outputs.baseline }}');
-    assert.ok(!JSON.stringify(release).includes('download-artifact'));
-    assert.ok(!JSON.stringify(workflow).includes('skip-existing'));
+test('dispatch uses optional version input and serializes validation plus publication', () => {
+  for (const [workflow, verb] of [[production, 'release'], [dry, 'preview']]) {
+    assert.deepEqual(workflow.on.workflow_dispatch.inputs, {'release-version': {
+      description: `Version to ${verb}, e.g. v1.1.0; leave empty for the next patch`,
+      required: false, type: 'string', default: ''}});
+    assert.deepEqual(workflow.concurrency, {group: 'repository-release', 'cancel-in-progress': false});
+    for (const job of Object.values(workflow.jobs)) {
+      assert.ok(job.if.includes("github.ref == 'refs/heads/main'"));
+      assert.equal(job['timeout-minutes'], 30);
+      assert.equal(job.concurrency, undefined);
+      assert.ok(!JSON.stringify(job).includes('skip-tests'));
+    }
   }
+  const {validate: checks, release} = production.jobs;
+  assert.equal(checks.environment, undefined);
+  assert.equal(checks.permissions.contents, 'read');
+  assert.equal(checks.permissions['id-token'], undefined);
+  assert.ok(!JSON.stringify(checks).includes('secrets.'));
+  assert.equal(checks.outputs.version, '${{ steps.version.outputs.version }}');
+  assert.equal(release.env.RELEASE_VERSION, '${{ needs.validate.outputs.version }}');
+  assert.equal(release.needs, 'validate');
+  assert.equal(release.environment, 'release');
+  assert.equal(release.permissions['id-token'], 'write');
+  assert.equal(release.steps[0].with.ref, '${{ needs.validate.outputs.baseline }}');
   const helper = validate.runs.steps.find(step => step.name === 'Test release automation');
   assert.equal(helper.if, undefined);
   assert.ok(helper.run.includes('make test-release-signing'));
   assert.ok(helper.run.includes('node --test'));
-  const tests = validate.runs.steps.find(step => step.name === 'Project unit and integration tests');
-  assert.equal(tests.if, "inputs.skip-tests != 'true'");
-  for (const step of validate.runs.steps.filter(step => step !== tests)) assert.equal(step.if, undefined);
+  assert.ok(validate.runs.steps.every(step => step.if === undefined));
   assert.ok(validate.runs.steps[0].run.includes('test "$GITHUB_REF" = refs/heads/main'));
   assert.ok(prepare.runs.steps[0].run.includes('pipeline.py main'));
 });
@@ -69,12 +69,12 @@ test('main advancing at validation, approval and final upload gates stops public
             RELEASE_BASE_COMMIT: 'base', REMOTE_MAIN: main}
         });
         assert.equal(result.status === 0, main === 'base', result.stderr);
-        if (main === 'advanced') assert.match(result.stderr, /Remote main advanced/);
+        if (main === 'advanced') assert.match(result.stdout + result.stderr, /Remote main advanced/);
       }
     } finally { rmSync(dir, {recursive: true}); }
   }
   // Upload gates must call the helper whose final operation compares remote main.
-  for (const workflow of [production, dry]) {
+  for (const workflow of [production]) {
     const steps = workflow.jobs.release.steps;
     const upload = steps.findIndex(step => step.id === 'registry');
     assert.match(steps[upload - 1].run, /pipeline.py checkpoint/);
@@ -113,7 +113,7 @@ test('publication preserves ordering, credentials scope and recovery retention',
   for (const workflow of [production, dry]) {
     for (const [job, config] of Object.entries(workflow.jobs)) {
       for (const step of config.steps.filter(step => step.uses?.startsWith('actions/upload-artifact'))) {
-        assert.equal(step.with['retention-days'], step.with.name.includes('logs') ? 7 : 30);
+        assert.equal(step.with['retention-days'], step.with.name.includes('logs') || step.with.name === 'release-preview' ? 7 : 30);
         assert.equal(step.with.overwrite, undefined);
       }
     }
@@ -124,18 +124,20 @@ test('production checks blockers around approval; dry run has no remote writes o
   for (const [job, expected] of [['validate', ['Check blockers before validation', 'Recheck blockers before approval']],
     ['release', ['Recheck blockers after approval']]]) {
     for (const name of expected) assert.equal(production.jobs[job].steps.find(s => s.name === name).run,
-      'python3 scripts/release/pipeline.py blockers');
+      'python3 scripts/release/capture.py command python3 scripts/release/pipeline.py blockers');
   }
-  const release = dry.jobs.release;
-  assert.equal(release.permissions.contents, 'read');
-  assert.equal(release.steps[0].with['persist-credentials'], false);
-  assert.ok(!JSON.stringify(dry).includes('pipeline.py push'));
-  assert.ok(!JSON.stringify(dry).includes('pipeline.py github'));
-  assert.ok(!JSON.stringify(dry).includes('pipeline.py blockers'));
-  assert.ok(!JSON.stringify(dry).includes('--production'));
-  assert.equal(dry.jobs.validate.steps.find(s => s.name === 'Validate release').with, undefined);
-  assert.equal(release.steps.find(s => s.name === 'Publish to TestPyPI').with['repository-url'],
-    'https://test.pypi.org/legacy/');
+  const preview = dry.jobs.preview;
+  assert.equal(preview.environment, undefined);
+  assert.equal(preview.permissions, undefined);
+  assert.equal(dry.permissions.contents, 'read');
+  assert.equal(preview.steps[0].with['persist-credentials'], false);
+  for (const forbidden of ['secrets.', 'id-token', 'release-prepare', 'pypi-publish', 'pipeline.py push',
+    'pipeline.py github', 'pipeline.py blockers', '--production', 'skip-tests']) {
+    assert.ok(!JSON.stringify(dry).includes(forbidden), forbidden);
+  }
+  assert.ok(preview.steps.some(step => step.run?.includes('pipeline.py preview')));
+  assert.ok(preview.steps.some(step => step.with?.path === 'dist/'));
+
 });
 
 test('Jira caller filters only exact logical omission-marker add/remove events', () => {

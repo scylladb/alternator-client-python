@@ -9,6 +9,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import tarfile
@@ -35,6 +36,49 @@ def command(args, payload=None):
             f"{args[0]} operation failed; publication stopped. Inspect the completed stage before recovery."
         )
     return result.stdout
+
+
+def select_version():
+    """Resolve the optional dispatch input without changing package spelling."""
+    requested = os.environ.get("RELEASE_VERSION", "")
+    if not requested:
+        number = r"(0|[1-9][0-9]*)"
+        stable = [
+            tuple(map(int, match.groups()))
+            for tag in command(["git", "tag", "--list"]).splitlines()
+            if (match := re.fullmatch(rf"v{number}\.{number}\.{number}", tag))
+        ]
+        if not stable:
+            raise ReleaseError(
+                "Cannot select the next patch: no stable root version tag exists."
+            )
+        major, minor, patch = max(stable)
+        requested = f"{major}.{minor}.{patch + 1}"
+    requested = requested.removeprefix("v")
+    version.normalize(requested)  # Validate before writing runner command files.
+    with Path(os.environ["GITHUB_ENV"]).open("a") as output:
+        output.write(f"RELEASE_VERSION={requested}\n")
+    if os.environ.get("GITHUB_OUTPUT"):
+        with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
+            output.write(f"version={requested}\n")
+    with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as output:
+        output.write(f"Selected release version: `v{requested}`\n\n")
+    print(f"Selected release version: v{requested}")
+
+
+def preview():
+    """Report checked unsigned distributions without creating refs or publishing."""
+    requested, normalized, tag = identity()
+    check_metadata(normalized)
+    check_main(os.environ["RELEASE_BASE_COMMIT"])
+    with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as output:
+        output.write(f"## Release preview: {tag}\n\n")
+        output.write(f"Package version: `{normalized}`\n\n")
+        for path in packages():
+            output.write(f"- `{path.name}` — SHA-256 `{digest(path)}`\n")
+        output.write(
+            "\nUnsigned preview only; no registry upload, Git refs, or GitHub release.\n"
+        )
 
 
 def repository():
@@ -432,6 +476,8 @@ def main():
     parser.add_argument(
         "operation",
         choices=[
+            "select-version",
+            "preview",
             "blockers",
             "main",
             "available",
@@ -447,7 +493,11 @@ def main():
     parser.add_argument("--production", action="store_true")
     args = parser.parse_args()
     try:
-        if args.operation == "blockers":
+        if args.operation == "select-version":
+            select_version()
+        elif args.operation == "preview":
+            preview()
+        elif args.operation == "blockers":
             blockers()
         elif args.operation == "main":
             check_main(os.environ["RELEASE_BASE_COMMIT"])

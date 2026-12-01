@@ -9,7 +9,7 @@ const guard = require('../scripts/release-notes-guard.cjs');
 const repo = {owner: 'scylladb', repo: 'alternator-client-python'};
 const label = 'omit-from-release-notes';
 const file = (filename, extra = {}) => ({filename, status: 'modified', ...extra});
-const workflowText = readFileSync(join(__dirname, '../workflows/labeler.yml'), 'utf8');
+const workflowText = readFileSync(join(__dirname, '../workflows/label-release-notes.yml'), 'utf8');
 const workflow = yaml.load(workflowText);
 const steps = workflow.jobs.classify.steps;
 const scripts = steps.filter(step => step.with?.script).map(step => step.with.script);
@@ -90,7 +90,7 @@ test('canonical policy matches mixed support files and keeps runtime or unknown 
     'native/Cargo.toml', 'native/Cargo.lock', 'uv.lock', 'Makefile', 'LICENSE',
     'examples/main.py', 'scripts/release/signing.py', '.github/workflows/release.yml',
     '.github/workflows/release-signing.yml', '.github/workflows/native.yml',
-    '.github/workflows/ci.yml', '.github/workflows/labeler.yml', '.github/labeler.yml',
+    '.github/workflows/ci.yml', '.github/workflows/label-release-notes.yml', '.github/labeler.yml',
     '.github/release.yml', '.github/scripts/release-notes-guard.cjs', '.github/package.json',
     '.github/package-lock.json', '.github/unknown', 'unknown.txt']) {
     const current = await guard.snapshot(fixture({files: [...files, file(name)]}).github, repo, 20);

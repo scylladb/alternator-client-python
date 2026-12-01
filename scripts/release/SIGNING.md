@@ -127,23 +127,23 @@ following the repository's recovery instructions.
 
 Configure **Settings → Environments → release** to require one approval from
 `nikagra` or `dkropachev`, allow self-review, disable administrator bypass and
-permit only branch `main`. Both workflows use one protected job after independent
-validation. Production and rehearsal share job-level concurrency and never cancel
-an active publication.
+permit only branch `main`. Production uses one protected job after validation.
+Production and unsigned previews share workflow-level concurrency and never cancel
+an active publication. The preview has no protected job or signing secrets.
 
 Upload environment `GPG_PRIVATE_KEY` and `GPG_PASSPHRASE` from the original secure
 material; GitHub secrets cannot be downloaded. Supply values through stdin, for
 example `gh secret set GPG_PRIVATE_KEY --repo scylladb/alternator-client-python
 --env release < /secure/signing-private.asc`. Validate the pinned protected subkey
 and nonempty single-line passphrase before use. Configure PyPI's publisher for
-`release.yml`, TestPyPI's for `release-dry-run.yml`, both in environment `release`.
+`release.yml` in environment `release`. The unsigned dry run needs no publisher.
 
 Enable immutable releases and an active `v*` tag ruleset prohibiting updates and
 deletion without bypass actors. Existing published releases remain unchanged.
-Run an approved TestPyPI rehearsal from `main`; verify downloaded distribution
-hashes/signatures against the retained manifest and confirm there were no remote
-Git or GitHub release writes. Only then remove repository-level signing secret
-copies. Rerunning release jobs is prohibited: recover the original objects/assets
+Run the unsigned preview from `main`; verify downloaded distribution hashes
+against the run summary and confirm there were no remote Git, registry or GitHub
+release writes. A preview does not exercise signing or registry upload. Validate
+the protected key setup separately before removing repository-level secret copies. Rerunning release jobs is prohibited: recover the original objects/assets
 by completed stage as documented in [RELEASING.md](../../RELEASING.md).
 
 ## Reference parity and test coverage

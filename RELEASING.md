@@ -8,8 +8,7 @@ Python.
 1. You must have write access to the repository and permission to run the
    release workflow.
 2. PyPI trusted publishing must authorize this repository's release workflow.
-   TestPyPI trusted publishing must authorize `release-dry-run.yml`; PyPI must
-   authorize `release.yml`. Both registrations must use owner `scylladb`, repository
+   PyPI must authorize `release.yml`. The registration must use owner `scylladb`, repository
    `alternator-client-python`, project `alternator-client` and environment `release`.
    Configure approval by `nikagra` or `dkropachev`, self-review allowed, administrator
    bypass disabled, and deployments restricted to branch `main`.
@@ -52,11 +51,15 @@ for separate releases. Never reuse a published version.
 
 ## Run the Release Workflow
 
-Run **Actions → Release → Run workflow** from `main` and supply the required
-version, for example `2.0.2`. Production's optional **skip-tests** defaults to
-false; it skips only project unit/integration tests. Release helper tests, lint,
-builds, metadata and publication checks always run. Ordinary push/PR CI remains
-independent: each release validates its own selected commit.
+Run **Actions → Release → Run workflow** from `main`. The optional
+**release-version** string defaults to empty and is described as
+“Version to release, e.g. v1.1.0; leave empty for the next patch”. Empty
+input increments the highest stable root `vX.Y.Z` tag, ignoring prereleases and
+module-prefixed tags. An explicit `v2.0.2` selects that version; existing unprefixed
+and Python prerelease spellings remain accepted. The selected version passes from
+validation to publication unchanged. Every release runs all project and release
+helper tests, lint, builds, metadata and publication checks. Ordinary push/PR CI
+remains independent: each release validates its own selected commit.
 
 The production workflow has two jobs:
 
@@ -86,20 +89,26 @@ then publication. Assets are never overwritten. Generated notes retain the
 `omit-from-release-notes` policy and add installation and signature instructions;
 historical release notes are not copied into every release.
 
-For a rehearsal, run **Actions → Release dry run** (`release-dry-run.yml`) from
-`main` with a new version unused on TestPyPI. It always runs all tests and uses the
-same preparation, signing, recovery and approval path. It uploads only to TestPyPI
-and has read-only repository access. It writes no remote Git refs or GitHub
-release and omits production blocker checks. Both protected jobs share a
-concurrency group with cancellation disabled; validations run independently.
+For a preview, run **Actions → Release dry run** (`release-dry-run.yml`) from
+`main`. Its only input is the optional **release-version** string, described as
+“Version to preview, e.g. v1.1.0; leave empty for the next patch”. Selection uses
+the same rules as production. The preview runs all validation, lint, tests and
+unsigned package builds, then records filenames and SHA-256 hashes in the run
+summary. It needs no signing secrets, environment approval or registry credentials;
+it performs no upload to PyPI/TestPyPI and creates no remote Git refs or GitHub
+release. Download unsigned distributions from the `release-preview` artifact.
 
-Both workflows retain exact signed distributions, checksums/signatures, a full
-Git bundle containing the prepared commit **and annotated tag**, and a manifest
+Both workflows share the `repository-release` concurrency group with cancellation
+disabled, including validation. Both run only on `main` and bound each job to 30
+minutes. All shell stages use bounded complete-stream redaction before command
+output reaches logs. Sanitized logs and unsigned preview artifacts last seven days.
+
+Production retains exact signed distributions, checksums/signatures, a full Git
+bundle containing the prepared commit **and annotated tag**, and a manifest
 recording baseline, prepared objects, version, registry, run identity and SHA-256
 hashes for **30 days**. Publication outcomes/draft receipts and partial preparation
-are retained separately for 30 days. Sanitized command logs are retained for
-**seven days**. Download recovery artifacts before expiry. The prepublication
-recovery upload must succeed before registry upload can start.
+are retained separately for 30 days. Download recovery artifacts before expiry.
+The prepublication recovery upload must succeed before registry upload can start.
 
 Release jobs reject reruns. **Do not use Re-run failed jobs after publication or
 an uncertain upload.** Follow stage-specific recovery below, using the original
@@ -279,11 +288,6 @@ If `main` advanced during upload, reconcile manually with maintainers while
 preserving the uploaded bytes and original signed commit/tag. Do not reset `main`,
 replace the prepared objects, rebuild packages or dispatch the same version.
 Do not push only the tag as a workaround. A fresh version may be required.
-
-For TestPyPI recovery, stop after confirming the uploaded package hashes and
-signatures. Do not run `push` or `github`. A successful rollout rehearsal must
-verify downloaded TestPyPI files against the saved hashes/signatures and confirm
-that remote `main`, tags and GitHub releases are unchanged by the rehearsal.
 
 ## Yank a Bad Release
 
