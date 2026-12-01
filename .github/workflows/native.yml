@@ -186,6 +186,7 @@ jobs:
               export PATH="/opt/python/$abi-$abi/bin:$HOME/.cargo/bin:$PATH"
               python -m pip install --only-binary=:all: maturin==1.15.0
               curl --retry 5 --retry-delay 2 --fail --silent --show-error --location \
+                --proto "=https" --tlsv1.2 \
                 https://sh.rustup.rs --output /tmp/install-rustup.sh
               sh /tmp/install-rustup.sh -y --profile minimal --default-toolchain 1.94.1
               mkdir -p ci-build-info
