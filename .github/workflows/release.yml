@@ -3,56 +3,61 @@ name: Release
 on:
   workflow_dispatch:
     inputs:
-      version:
-        description: 'Version to release (X.Y.Z, X.Y.Z-rc.1, alpha/beta or Python prerelease spelling)'
-        required: true
-        type: string
-      skip-tests:
-        description: 'Skip project unit/integration tests; release helper tests always run'
+      release-version:
+        description: 'Version to release, e.g. v1.1.0; leave empty for the next patch'
         required: false
-        type: boolean
-        default: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
 
+concurrency:
+  group: repository-release
+  cancel-in-progress: false
+
 jobs:
   validate:
     name: Pre-release checks
+    if: github.ref == 'refs/heads/main'
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     permissions:
       contents: read
       issues: read
     env:
-      RELEASE_VERSION: ${{ inputs.version }}
+      PYTHONDONTWRITEBYTECODE: '1'
+      RELEASE_VERSION: ${{ inputs.release-version }}
       RELEASE_BASE_COMMIT: ${{ github.sha }}
       RELEASE_REGISTRY: pypi
       RELEASE_PRODUCTION_FLAG: '--production'
       GH_TOKEN: ${{ github.token }}
     outputs:
       baseline: ${{ steps.validate.outputs.baseline }}
+      version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Select release version
+        id: version
+        run: python3 scripts/release/capture.py version python3 scripts/release/pipeline.py select-version
       - name: Check blockers before validation
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/release/pipeline.py blockers
+        run: python3 scripts/release/capture.py command python3 scripts/release/pipeline.py blockers
       - name: Validate release
         id: validate
         uses: ./.github/actions/release-validate
-        with:
-          skip-tests: ${{ inputs.skip-tests }}
       - name: Recheck blockers before approval
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/release/pipeline.py blockers
+        run: python3 scripts/release/capture.py command python3 scripts/release/pipeline.py blockers
       - name: Upload sanitized validation logs
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: validation-logs-${{ github.run_attempt }}
           path: release-logs/
@@ -61,22 +66,22 @@ jobs:
 
   release:
     name: Release
+    if: github.ref == 'refs/heads/main' && needs.validate.result == 'success'
+    timeout-minutes: 30
     needs: validate
     runs-on: ubuntu-latest
     environment: release
-    concurrency:
-      group: alternator-python-release
-      cancel-in-progress: false
     permissions:
       contents: write
       id-token: write
       issues: read
     env:
-      RELEASE_VERSION: ${{ inputs.version }}
+      PYTHONDONTWRITEBYTECODE: '1'
+      RELEASE_VERSION: ${{ needs.validate.outputs.version }}
       RELEASE_BASE_COMMIT: ${{ needs.validate.outputs.baseline }}
       RELEASE_REGISTRY: pypi
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.validate.outputs.baseline }}
           fetch-depth: 0
@@ -84,14 +89,14 @@ jobs:
       - name: Recheck blockers after approval
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/release/pipeline.py blockers
+        run: python3 scripts/release/capture.py command python3 scripts/release/pipeline.py blockers
       - name: Prepare signed release
         uses: ./.github/actions/release-prepare
         with:
           private-key: ${{ secrets.GPG_PRIVATE_KEY }}
           passphrase: ${{ secrets.GPG_PASSPHRASE }}
       - name: Save verified recovery artifacts before publication
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: release-recovery-${{ github.run_attempt }}
           path: |
@@ -103,7 +108,7 @@ jobs:
       - name: Final checks before registry upload
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/release/pipeline.py checkpoint --registry pypi --production
+        run: python3 scripts/release/capture.py command python3 scripts/release/pipeline.py checkpoint --registry pypi --production
       - name: Publish to PyPI
         id: registry
         uses: pypa/gh-action-pypi-publish@cef221092ed1bacb1cc03d23a2d87d1d172e277b # release/v1
@@ -113,12 +118,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         id: scm
-        run: python3 scripts/release/pipeline.py push
+        run: python3 scripts/release/capture.py command python3 scripts/release/pipeline.py push
       - name: Publish immutable GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         id: github
-        run: python3 scripts/release/pipeline.py github
+        run: python3 scripts/release/capture.py command python3 scripts/release/pipeline.py github
       - name: Record completed publication stages
         if: always()
         env:
@@ -126,15 +131,17 @@ jobs:
           SCM_OUTCOME: ${{ steps.scm.outcome }}
           GITHUB_OUTCOME: ${{ steps.github.outcome }}
         run: |
+          python3 scripts/release/capture.py command bash -euo pipefail <<'RELEASE_COMMAND'
           python3 - <<'PYTHON'
           import json, os
           from pathlib import Path
           fields = ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "REGISTRY_OUTCOME", "SCM_OUTCOME", "GITHUB_OUTCOME")
           Path("release-stages.json").write_text(json.dumps({k: os.environ.get(k) for k in fields}, indent=2) + "\n")
           PYTHON
+          RELEASE_COMMAND
       - name: Retain partial preparation and publication receipts
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: release-receipts-${{ github.run_attempt }}
           path: |
@@ -147,7 +154,7 @@ jobs:
           retention-days: 30
       - name: Upload sanitized release logs
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: release-logs-${{ github.run_attempt }}
           path: release-logs/

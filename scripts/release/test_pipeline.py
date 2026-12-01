@@ -331,3 +331,73 @@ class GateTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SelectionTests(unittest.TestCase):
+    def select(self, requested, tags):
+        with workspace() as root:
+            env = {
+                "RELEASE_VERSION": requested,
+                "GITHUB_ENV": str(root / "env"),
+                "GITHUB_OUTPUT": str(root / "output"),
+                "GITHUB_STEP_SUMMARY": str(root / "summary"),
+            }
+            with (
+                patch.dict(os.environ, env),
+                patch.object(pipeline, "command", return_value=tags),
+            ):
+                pipeline.select_version()
+            return (root / "env").read_text(), (root / "output").read_text()
+
+    def test_default_patch_uses_highest_stable_root_tag(self):
+        env, output = self.select(
+            "", "v2.9.9\nv2.10.2\nv3.0.0-rc.1\nsdk/v8.0.0\nv2.10.1\n"
+        )
+        self.assertEqual(env, "RELEASE_VERSION=2.10.3\n")
+        self.assertEqual(output, "version=2.10.3\n")
+
+    def test_explicit_v_prefix_and_native_spelling(self):
+        for value, expected in [
+            ("v2.1.0", "2.1.0"),
+            ("v2.1.0-rc.1", "2.1.0-rc.1"),
+            ("2.1.0rc1", "2.1.0rc1"),
+        ]:
+            with self.subTest(value=value):
+                self.assertEqual(
+                    self.select(value, "")[0], f"RELEASE_VERSION={expected}\n"
+                )
+
+    def test_empty_history_and_malformed_input_fail_before_runner_files(self):
+        for requested, tags in [
+            ("", "v1.0.0-rc.1\n"),
+            ("vv2.0.0", ""),
+            ("v2.0.0\nBAD=value", ""),
+            ("$(false)", ""),
+        ]:
+            with (
+                self.subTest(requested=requested),
+                self.assertRaises((ValueError, pipeline.ReleaseError)),
+            ):
+                self.select(requested, tags)
+
+    def test_preview_checks_metadata_and_remote_without_publication(self):
+        with (
+            workspace() as root,
+            patch.dict(
+                os.environ,
+                {
+                    "RELEASE_VERSION": "2.1.0",
+                    "RELEASE_BASE_COMMIT": "base",
+                    "GITHUB_STEP_SUMMARY": str(root / "summary"),
+                },
+            ),
+            patch.object(pipeline, "check_metadata") as metadata,
+            patch.object(pipeline, "check_main") as main,
+            patch.object(pipeline, "packages", return_value=[]),
+            patch.object(pipeline, "api") as api,
+        ):
+            pipeline.preview()
+            metadata.assert_called_once_with("2.1.0")
+            main.assert_called_once_with("base")
+            api.assert_not_called()
+            self.assertIn("Unsigned preview only", (root / "summary").read_text())
