@@ -29,6 +29,21 @@ class BenchmarkValidityTests(unittest.TestCase):
                 16 * 1024 * 1024,
             )
 
+    def test_concurrent_requests_use_distinct_partition_keys(self) -> None:
+        singles = [
+            request("put_item", "table", 1, index)["Item"]["pk"]["S"]
+            for index in range(64)
+        ]
+        self.assertEqual(len(set(singles)), 64)
+        batches = [
+            entry["PutRequest"]["Item"]["pk"]["S"]
+            for index in range(64)
+            for entry in request("batch_write_item", "table", 1, index)["RequestItems"][
+                "table"
+            ]
+        ]
+        self.assertEqual(len(set(batches)), 128)
+
     def test_reject_partial_or_incorrect_results(self) -> None:
         metadata = {"ResponseMetadata": {"HTTPStatusCode": 200}}
         for operation, field in (

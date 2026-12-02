@@ -107,6 +107,8 @@ SCYLLA_HOST=localhost SCYLLA_PORT=9998 AWS_EC2_METADATA_DISABLED=true \
 Run on Linux for `/proc` RSS and process CPU measurements. The runner uses
 unsigned HTTP against the disposable local cluster, creates uniquely named
 benchmark tables, and deletes them in `finally`. Do not target production.
+It seeds a fixed 256-key dataset per payload size, using request index modulo
+256 for single items and indexed pairs for batches to avoid a hot partition.
 It uses identical settings, keys, binary values and request counts across the
 Python and Rust clients. Each backend/mode/size/concurrency group has a fresh
 process and client; every operation warms at least 16 calls (64 at concurrency

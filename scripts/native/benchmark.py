@@ -21,6 +21,7 @@ import subprocess
 import sys
 import time
 import uuid
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -34,26 +35,33 @@ OPERATIONS = (
     "batch_get_item",
     "batch_write_item",
 )
+KEY_COUNT = 256
 SIZES = (1, 16, 256)
 CONCURRENCIES = (1, 16, 64)
 
 
+@lru_cache(maxsize=3)
+def payload(size: int) -> bytes:
+    return b"x" * (size * 1024)
+
+
 def item(size: int, index: int = 0) -> dict[str, Any]:
     """The binary value is exactly size KiB, excluding key/attribute overhead."""
-    return {"pk": {"S": f"key{index}"}, "value": {"B": b"x" * (size * 1024)}}
+    return {"pk": {"S": f"key{index}"}, "value": {"B": payload(size)}}
 
 
-def request(operation: str, table: str, size: int) -> dict[str, Any]:
-    key = {"pk": {"S": "key0"}}
+def request(operation: str, table: str, size: int, index: int = 0) -> dict[str, Any]:
+    index %= KEY_COUNT
+    key = {"pk": {"S": f"key{index}"}}
     if operation == "get_item":
         return {"TableName": table, "Key": key, "ConsistentRead": True}
     if operation == "put_item":
-        return {"TableName": table, "Item": item(size)}
+        return {"TableName": table, "Item": item(size, index)}
     if operation == "query":
         return {
             "TableName": table,
             "KeyConditionExpression": "pk = :pk",
-            "ExpressionAttributeValues": {":pk": {"S": "key0"}},
+            "ExpressionAttributeValues": {":pk": {"S": f"key{index}"}},
             "ConsistentRead": True,
             "Limit": 1,
         }
@@ -63,7 +71,10 @@ def request(operation: str, table: str, size: int) -> dict[str, Any]:
         return {
             "RequestItems": {
                 table: {
-                    "Keys": [{"pk": {"S": f"key{i}"}} for i in range(2)],
+                    "Keys": [
+                        {"pk": {"S": f"key{(index * 2 + i) % KEY_COUNT}"}}
+                        for i in range(2)
+                    ],
                     "ConsistentRead": True,
                 }
             }
@@ -71,7 +82,10 @@ def request(operation: str, table: str, size: int) -> dict[str, Any]:
     if operation == "batch_write_item":
         return {
             "RequestItems": {
-                table: [{"PutRequest": {"Item": item(size, i)}} for i in range(2)]
+                table: [
+                    {"PutRequest": {"Item": item(size, (index * 2 + i) % KEY_COUNT)}}
+                    for i in range(2)
+                ]
             }
         }
     raise ValueError(operation)
@@ -98,7 +112,7 @@ def validate_response(
             raise ValueError("Incomplete batch response")
     else:
         values = []
-    if any(value["value"]["B"] != b"x" * (size * 1024) for value in values):
+    if any(value["value"]["B"] != payload(size) for value in values):
         raise ValueError("Payload mismatch")
 
 
@@ -178,10 +192,10 @@ def sync_group(args: argparse.Namespace) -> list[dict[str, Any]]:
             max_workers=args.concurrency
         ) as pool:
             for operation in OPERATIONS:
-                kwargs = request(operation, args.table, args.size)
                 method = getattr(client, operation)
 
-                def invoke(_: int) -> float:
+                def invoke(index: int) -> float:
+                    kwargs = request(operation, args.table, args.size, index)
                     start = time.perf_counter()
                     response = method(**kwargs)
                     end = time.perf_counter()
@@ -222,21 +236,21 @@ async def async_group(args: argparse.Namespace) -> list[dict[str, Any]]:
     rows = []
     try:
         for operation in OPERATIONS:
-            kwargs = request(operation, args.table, args.size)
             method = getattr(client, operation)
 
             async def run(count: int) -> list[float]:
                 semaphore = asyncio.Semaphore(args.concurrency)
 
-                async def invoke() -> float:
+                async def invoke(index: int) -> float:
                     async with semaphore:
+                        kwargs = request(operation, args.table, args.size, index)
                         start = time.perf_counter()
                         response = await method(**kwargs)
                         end = time.perf_counter()
                         validate_response(operation, response, args.size, args.table)
                         return end - start
 
-                return await asyncio.gather(*(invoke() for _ in range(count)))
+                return await asyncio.gather(*(invoke(index) for index in range(count)))
 
             await run(max(args.warmup, args.concurrency))
             before = memory()
@@ -358,6 +372,8 @@ def run(args: argparse.Namespace) -> None:
             "requests_per_cell": args.requests,
             "warmup_minimum": args.warmup,
             "batch_items_per_request": 2,
+            "dataset_keys": KEY_COUNT,
+            "key_distribution": "request index modulo 256; batches use (2*index, 2*index+1) modulo 256",
             "query_scan_limit": 1,
         },
         "notes": [
@@ -386,7 +402,7 @@ def run(args: argparse.Namespace) -> None:
             admin.get_waiter("table_exists").wait(
                 TableName=table, WaiterConfig={"Delay": 1, "MaxAttempts": 60}
             )
-            for index in range(2):
+            for index in range(KEY_COUNT):
                 admin.put_item(TableName=table, Item=item(size, index))
             for concurrency in CONCURRENCIES:
                 # Alternate backend order, avoiding one backend always running first.
