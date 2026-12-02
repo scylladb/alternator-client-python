@@ -1,0 +1,71 @@
+name: Validate release
+description: Current-run checks without release credentials
+outputs:
+  baseline:
+    description: Validated main revision
+    value: ${{ steps.baseline.outputs.sha }}
+runs:
+  using: composite
+  steps:
+    - name: Validate dispatch and baseline
+      id: baseline
+      shell: bash
+      run: |
+        python3 scripts/release/capture.py command bash -euo pipefail <<'RELEASE_COMMAND'
+        test "$GITHUB_REF" = refs/heads/main
+        test "$(git rev-parse HEAD)" = "$RELEASE_BASE_COMMIT"
+        printf 'sha=%s\n' "$RELEASE_BASE_COMMIT" >> "$GITHUB_OUTPUT"
+        RELEASE_COMMAND
+    - name: Install uv
+      uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+      with:
+        python-version: '3.11'
+    - name: Check tooling
+      shell: bash
+      run: |
+        python3 scripts/release/capture.py command bash -euo pipefail <<'RELEASE_COMMAND'
+        for tool in git gpg gh npm uv uvx; do command -v "$tool"; done
+        RELEASE_COMMAND
+    - name: Validate version and registry availability
+      shell: bash
+      run: |
+        python3 scripts/release/capture.py command bash -euo pipefail <<'RELEASE_COMMAND'
+        make --no-print-directory release-version RELEASE_WORKFLOW=1
+        python3 scripts/release/pipeline.py available --registry "$RELEASE_REGISTRY" $RELEASE_PRODUCTION_FLAG
+        RELEASE_COMMAND
+    - name: Install dependencies
+      shell: bash
+      run: |
+        python3 scripts/release/capture.py command bash -euo pipefail <<'RELEASE_COMMAND'
+        make install
+        npm ci --ignore-scripts --prefix .github
+        RELEASE_COMMAND
+    - name: Test release automation
+      shell: bash
+      env:
+        RELEASE_REAL_BUILD_TEST: '1'
+      run: |
+        python3 scripts/release/capture.py command bash -euo pipefail <<'RELEASE_COMMAND'
+        make test-release-signing
+        node --test .github/tests/*.test.cjs
+        RELEASE_COMMAND
+    - name: Lint
+      shell: bash
+      run: python3 scripts/release/capture.py command make lint
+    - name: Project unit and integration tests
+      shell: bash
+      run: |
+        python3 scripts/release/capture.py command bash -euo pipefail <<'RELEASE_COMMAND'
+        make test-unit
+        make test-integration
+        RELEASE_COMMAND
+    - name: Unsigned build and metadata checks
+      shell: bash
+      run: |
+        python3 scripts/release/capture.py command bash -euo pipefail <<'RELEASE_COMMAND'
+        make release-build RELEASE_WORKFLOW=1
+        python3 scripts/release/pipeline.py metadata
+        RELEASE_COMMAND
+    - name: Recheck main after validation
+      shell: bash
+      run: python3 scripts/release/capture.py command python3 scripts/release/pipeline.py main

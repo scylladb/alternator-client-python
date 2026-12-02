@@ -1,0 +1,57 @@
+name: Release dry run
+
+on:
+  workflow_dispatch:
+    inputs:
+      release-version:
+        description: 'Version to preview, e.g. v1.1.0; leave empty for the next patch'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: repository-release
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      RELEASE_VERSION: ${{ inputs.release-version }}
+      RELEASE_BASE_COMMIT: ${{ github.sha }}
+      RELEASE_REGISTRY: pypi
+      RELEASE_PRODUCTION_FLAG: ''
+    steps:
+      - name: Checkout preview source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select release version
+        run: python3 scripts/release/capture.py version python3 scripts/release/pipeline.py select-version
+      - name: Validate release preview
+        uses: ./.github/actions/release-validate
+      - name: Record unsigned release preview
+        run: python3 scripts/release/capture.py summary python3 scripts/release/pipeline.py preview
+      - name: Upload unsigned preview distributions
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: release-preview
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload sanitized preview logs
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: preview-logs
+          path: release-logs/
+          if-no-files-found: ignore
+          retention-days: 7

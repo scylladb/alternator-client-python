@@ -48,7 +48,7 @@ ordering barrier. Before starting the release:
    without a PR cannot receive the omission label.
 2. Backfill each included PR using Actions → Label PRs → Run workflow. Select the
    current default branch and enter its PR number, or run
-   `gh workflow run labeler.yml --ref main -f pull_request=123`.
+   `gh workflow run label-release-notes.yml --ref main -f pull_request=123`.
    If the default branch changes, use that branch instead of `main`.
 3. Wait for every requested run to finish successfully. Inspect its final
    `Verified head=... base=... count=... snapshot=... omit=...; actual label checked`

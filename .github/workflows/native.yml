@@ -126,7 +126,7 @@ jobs:
             target: x86_64-apple-darwin
             manylinux: 'off'
           - platform: macos_arm64
-            runner: macos-14
+            runner: macos-15
             target: aarch64-apple-darwin
             manylinux: 'off'
           - platform: win_amd64
@@ -171,7 +171,33 @@ jobs:
       - name: Prepare host-owned wheel output directory
         # The manylinux container runs as root; host-side receipts need write access.
         run: mkdir -p dist-native
-      - name: Build locked interpreter-specific release wheel
+      - name: Build locked Linux release wheel
+        if: runner.os == 'Linux'
+        env:
+          BUILD_PYTHON: ${{ matrix.python }}
+        # Install from PyPI: maturin-action's container setup pipes an unchecked
+        # GitHub release download into tar, which can receive an error page.
+        run: |
+          docker run --rm --volume "$PWD:$PWD" --workdir "$PWD/native" \
+            --env BUILD_PYTHON \
+            quay.io/pypa/manylinux_2_28_x86_64@sha256:076b19ef6e698f28649fa817c49d14443201e01da85240e8e52f93e8daa49bff \
+            bash -euo pipefail -c '
+              abi="cp${BUILD_PYTHON/./}"
+              export PATH="/opt/python/$abi-$abi/bin:$HOME/.cargo/bin:$PATH"
+              python -m pip install --only-binary=:all: maturin==1.15.0
+              curl --retry 5 --retry-delay 2 --fail --silent --show-error --location \
+                --proto "=https" --tlsv1.2 \
+                https://sh.rustup.rs --output /tmp/install-rustup.sh
+              sh /tmp/install-rustup.sh -y --profile minimal --default-toolchain 1.94.1
+              mkdir -p ci-build-info
+              rustc --version --verbose > ci-build-info/rustc.txt
+              maturin --version > ci-build-info/maturin.txt
+              cargo metadata --locked --features extension --format-version 1 > ci-build-info/cargo-metadata.json
+              maturin build --release --locked --manylinux 2_28 \
+                --target x86_64-unknown-linux-gnu --out ../dist-native --interpreter python
+            '
+      - name: Build locked non-Linux release wheel
+        if: runner.os != 'Linux'
         uses: PyO3/maturin-action@3e2bdf6ba6453a61e649744019b8a2d906c7eb38 # v1.51.0
         with:
           command: build
@@ -179,16 +205,10 @@ jobs:
           rust-toolchain: '1.94.1'
           target: ${{ matrix.target }}
           manylinux: ${{ matrix.manylinux }}
-          container: ${{ runner.os == 'Linux' && 'quay.io/pypa/manylinux_2_28_x86_64@sha256:076b19ef6e698f28649fa817c49d14443201e01da85240e8e52f93e8daa49bff' || '' }}
           working-directory: native
           args: >-
             --release --locked --out ../dist-native
-            --interpreter ${{ runner.os == 'Linux' && format('python{0}', matrix.python) || 'python' }}
-          before-script-linux: |
-            mkdir -p ci-build-info
-            rustc --version --verbose > ci-build-info/rustc.txt
-            maturin --version > ci-build-info/maturin.txt
-            cargo metadata --locked --features extension --format-version 1 > ci-build-info/cargo-metadata.json
+            --interpreter python
       - name: Record non-Linux build toolchain
         if: runner.os != 'Linux'
         working-directory: native

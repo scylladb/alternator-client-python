@@ -9,7 +9,7 @@ const guard = require('../scripts/release-notes-guard.cjs');
 const repo = {owner: 'scylladb', repo: 'alternator-client-python'};
 const label = 'omit-from-release-notes';
 const file = (filename, extra = {}) => ({filename, status: 'modified', ...extra});
-const workflowText = readFileSync(join(__dirname, '../workflows/labeler.yml'), 'utf8');
+const workflowText = readFileSync(join(__dirname, '../workflows/label-release-notes.yml'), 'utf8');
 const workflow = yaml.load(workflowText);
 const steps = workflow.jobs.classify.steps;
 const scripts = steps.filter(step => step.with?.script).map(step => step.with.script);
@@ -90,7 +90,7 @@ test('canonical policy matches mixed support files and keeps runtime or unknown 
     'native/Cargo.toml', 'native/Cargo.lock', 'uv.lock', 'Makefile', 'LICENSE',
     'examples/main.py', 'scripts/release/signing.py', '.github/workflows/release.yml',
     '.github/workflows/release-signing.yml', '.github/workflows/native.yml',
-    '.github/workflows/ci.yml', '.github/workflows/labeler.yml', '.github/labeler.yml',
+    '.github/workflows/ci.yml', '.github/workflows/label-release-notes.yml', '.github/labeler.yml',
     '.github/release.yml', '.github/scripts/release-notes-guard.cjs', '.github/package.json',
     '.github/package-lock.json', '.github/unknown', 'unknown.txt']) {
     const current = await guard.snapshot(fixture({files: [...files, file(name)]}).github, repo, 20);
@@ -399,8 +399,6 @@ test('workflow adapters use environment input and emit bounded verified snapshot
   const invalid = await adapter(f, '', {PR_NUMBER: '01'});
   assert.match(invalid.error.message, /canonical positive safe PR number/);
   assert.equal(steps.at(-1).if, 'always()');
-  assert.equal(steps.find(step => step.id === 'checkout').with.ref, '${{ github.sha }}');
-  assert.equal(steps.find(step => step.id === 'checkout').with['persist-credentials'], false);
   assert.equal(steps.find(step => step.id === 'install').run, 'npm ci --ignore-scripts --prefix .github');
   const action = steps.find(step => step.id === 'labeler');
   assert.equal(action.if, "success() && steps.guard.outputs.unsafe-rename == 'false'");
@@ -409,12 +407,14 @@ test('workflow adapters use environment input and emit bounded verified snapshot
   for (const script of scripts) assert.ok(!script.includes('${{'));
 });
 
-test('merged-PR backfills load event tooling rather than the old PR base or head', () => {
-  const expression = steps.find(step => step.id === 'checkout').with.ref.replace(/^\$\{\{\s*|\s*\}\}$/g, '');
-  const checkoutRef = new Function('github', `return ${expression}`);
-  for (const event of [{pull_request: {head: {sha: 'untrusted'}, base: {sha: 'old-base'}}}, {}]) {
-    assert.equal(checkoutRef({sha: 'trusted-default-event', event}), 'trusted-default-event');
-  }
+test('fork PR events and backfills use the trusted default checkout without opting out of safety', () => {
+  const checkout = steps.find(step => step.id === 'checkout');
+  // A customized ref runs checkout's fork guard, which rejects github.sha when
+  // it also appears as merge_commit_sha in a merged fork PR's closed event.
+  // Default self-checkout uses the trusted event ref/SHA without that ambiguity.
+  assert.deepEqual(checkout.with, {'persist-credentials': false});
+  // That SHA is trusted only for these triggers; `pull_request` would check out PR code.
+  assert.deepEqual(Object.keys(workflow.on).sort(), ['pull_request_target', 'workflow_dispatch']);
 });
 
 test('dispatch precondition rejects non-default refs before checkout and unconfirmed cleanup', async () => {
