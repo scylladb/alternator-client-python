@@ -781,6 +781,7 @@ INTEGRATION_MODULES = {
     "test_tls": 7,
     "test_transactions": 12,
     "test_wrong_dc_rack": 13,
+    "test_backend_contract": 188,
 }
 
 
@@ -798,14 +799,29 @@ def integration_report(path: Path) -> dict[str, Any]:
             case for case in cases if module in case.attrib["classname"].split(".")
         ]
         require(len(selected) >= minimum, f"Missing integration profile: {module}")
-        if module in {"test_backend_parity", "test_transactions"}:
+        if module in {
+            "test_backend_parity",
+            "test_transactions",
+            "test_backend_contract",
+        }:
             for backend in ("python-sync", "python-async", "rust-sync", "rust-async"):
                 require(
                     sum(backend in case.attrib["name"] for case in selected)
                     >= minimum // 4,
                     f"Missing integration backend: {module}/{backend}",
                 )
-    return {"passed": len(cases), "names": sorted(names), "sha256": digest(path)}
+    contracts = sum(
+        "test_backend_contract" in case.attrib["classname"].split(".") for case in cases
+    )
+    return {
+        "passed": len(cases),
+        "names": sorted(names),
+        "sha256": digest(path),
+        "cohorts": {
+            "real_services": len(cases) - contracts,
+            "shared_contracts": contracts,
+        },
+    }
 
 
 def validate_targets(targets: dict[str, Any]) -> None:
@@ -911,6 +927,7 @@ def integration_checks(args: argparse.Namespace) -> None:
         command = core_test_command(
             executable, version, site / "tests/integration", report
         )
+        command.append(str(site / "tests/unit/test_backend_contract.py"))
         command[command.index("--confcutdir") + 1] = str(site / "tests")
         command.extend(
             [

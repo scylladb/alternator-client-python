@@ -118,7 +118,11 @@ Scylla 2026.2.0 cluster and DynamoDB Local 3.3.2 from Compose. It records runnin
 image digests and reported versions, then tests the **same retained matrix wheel**
 and base wheel in another fresh environment outside the checkout, without Rust
 on PATH. The complete #138 profile includes all 108 original cases, 26 native
-repetitions and 60 four-factory real-service cases (194 total). Every required
+repetitions and 60 four-factory real-service cases (194 total), plus all 188
+shared semantic contract cases across the same four factories. The latter
+include deterministic service-error and transaction-conflict bytes that DynamoDB
+Local does not produce. All 382 cases must pass; the scripted contract does not
+replace real service semantics. Every required
 module and all four parity/transaction backends must be present; any skip,
 failure, error, duplicate case, missing module/backend or digest mismatch blocks
 aggregation. `integration.json`, `integration.xml` and `targets.json` are retained
