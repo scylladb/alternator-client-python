@@ -118,7 +118,7 @@ need not duplicate Python HTTP implementation details:
 | Key affinity | NONE/RMW/ANY_WRITE and frozen explicit key map; native DescribeTable discovery and native retry policy; nondefault custom backoff rejected |
 | Auth and region | Disabled or static credentials, including session token; no implicit provider chain; signing region defaults to us-east-1 |
 | Compression | NONE/GZIP request body, threshold and gzip level; gzip/deflate response negotiation/decompression |
-| Header policy | Optimization bool accepted with native fixed policy; explicitly configured User-Agent is retained (Python optimized default omits it); custom whitelist/callback rejected |
+| Header policy | Optimization bool accepted with native fixed policy; explicitly configured User-Agent is retained; custom whitelist/callback rejected |
 | User agent | Static string/None or existing construction-time callback resolved once, frozen for native and Python delegate |
 | Retries | STANDARD only; max_attempts includes the initial request; legacy/adaptive rejected |
 | Timeouts | Connect timeout, bounded native request deadline from read_seconds, discovery request deadline; no exact socket-read equivalence |

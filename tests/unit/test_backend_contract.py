@@ -405,3 +405,86 @@ async def test_retry_metadata(
     assert response["ResponseMetadata"]["RetryAttempts"] == 1
     assert response["ResponseMetadata"]["RequestId"] == "retried"
     assert len(fake_alternator_server.captured_requests(operation="GetItem")) == 2
+
+
+@pytest.mark.parametrize(
+    "method", ["put_item", "transact_get_items", "transact_write_items"]
+)
+async def test_transaction_conflicts_preserve_sdk_error_and_cancellation_order(
+    backend_factory: BackendFactory,
+    contract_config: Config,
+    fake_alternator_server: FakeAlternatorServer,
+    method: str,
+) -> None:
+    """DynamoDB Local cannot emit these conflicts; the real SDKs parse wire errors."""
+    other = {"pk": {"S": "other"}}
+    reasons = [
+        {"Code": "TransactionConflict", "Message": "concurrent transaction"},
+        {"Code": "None"},
+    ]
+    request: dict[str, Any]
+    body: dict[str, Any]
+    if method == "put_item":
+        operation = "PutItem"
+        code = "TransactionConflictException"
+        request = {"TableName": TABLE, "Item": KEY}
+        body = {"__type": code, "message": "item belongs to a concurrent transaction"}
+    elif method == "transact_get_items":
+        operation = "TransactGetItems"
+        code = "TransactionCanceledException"
+        request = {
+            "TransactItems": [
+                {"Get": {"TableName": TABLE, "Key": key}} for key in (KEY, other)
+            ]
+        }
+        body = {
+            "__type": code,
+            "Message": "transaction conflict",
+            "CancellationReasons": reasons,
+        }
+    else:
+        operation = "TransactWriteItems"
+        code = "TransactionCanceledException"
+        request = {
+            "TransactItems": [
+                {"Put": {"TableName": TABLE, "Item": KEY}},
+                {"Delete": {"TableName": TABLE, "Key": other}},
+            ],
+            "ClientRequestToken": "stable-conflict-token",
+        }
+        body = {
+            "__type": code,
+            "Message": "transaction conflict",
+            "CancellationReasons": reasons,
+        }
+    fake_alternator_server.script(
+        operation,
+        [
+            FakeAlternatorResponse.json(
+                body, status=400, headers={"x-amzn-RequestId": "transaction-conflict"}
+            )
+        ],
+        fallback=FakeAlternatorResponse.json({}),
+    )
+    async with backend_factory.client(
+        replace(contract_config, retries=RetryConfig(max_attempts=2))
+    ) as client:
+        with pytest.raises(getattr(client.raw.exceptions, code)) as caught:
+            await client.call(method, **request)
+    assert isinstance(caught.value, ClientError)
+    assert caught.value.operation_name == operation
+    assert caught.value.response["Error"] == {
+        "Code": code,
+        "Message": body.get("message", body.get("Message")),
+    }
+    if method != "put_item":
+        assert caught.value.response["CancellationReasons"] == reasons
+    metadata = caught.value.response["ResponseMetadata"]
+    assert metadata["HTTPStatusCode"] == 400
+    assert metadata["RequestId"] == "transaction-conflict"
+    # STANDARD SDK retry policy surfaces these terminal conflict responses.
+    # Applications may retry transactions; the facade adds no wrapper retry.
+    assert metadata["RetryAttempts"] == 0
+    requests = fake_alternator_server.captured_requests(operation=operation)
+    assert len(requests) == 1
+    assert requests[0].document == wire(request)

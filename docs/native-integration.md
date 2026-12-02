@@ -65,10 +65,14 @@ this Scylla build; it does not claim successful Scylla transactions.
 `test_transactions.py` requires real ConditionCheck/Put/Update/Delete success,
 ordered TransactGet responses (including a missing item), nested/binary values,
 conditional failure Items, ordered cancellation reasons, atomic rollback and
-idempotent explicit request tokens, including mismatched-token errors. DynamoDB
-Local does not emit `TransactionConflictException`; the scripted native operation
-suite covers that retry/error path. The scripted peer supplies error bytes and
-faults, while the real targets establish service semantics.
+idempotent explicit request tokens, including mismatched-token errors.
+[DynamoDB Local does not emit TransactionConflictException](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/DynamoDBLocal.UsageNotes.html).
+The scripted four-backend contract covers PutItem conflict errors and ordered
+TransactionConflict cancellation reasons from both transaction APIs. STANDARD
+SDKs surface these HTTP 400 responses without automatic retries; the tests
+require one request and RetryAttempts=0 with a two-attempt limit. Retryable server
+failures are covered separately by native SDK retry tests. The scripted peer
+supplies error bytes and faults, while the real targets establish service semantics.
 
 ## Applicability of the original 108 cases
 
@@ -109,10 +113,10 @@ tables, even when topology/schema permissions are denied. Missing affinity schem
 metadata uses normal routing while native DescribeTable discovery retries.
 
 The pinned native optimizer filters `amz-sdk-request` but reinstalls an explicitly
-configured `User-Agent`; Python's default optimized whitelist omits `User-Agent`.
-This configured-agent difference is asserted independently of SDK-generated
-`x-amz-user-agent` differences. Both paths preserve required SigV4/session-token
-headers. The native node generator/coordinator ordering and Botocore's optional
+configured `User-Agent`, matching Python's final configured-agent handler.
+Native raw-wire tests verify this behavior with optimization enabled and disabled,
+along with required SigV4/session-token headers. SDK-generated headers may differ.
+The native node generator/coordinator ordering and Botocore's optional
 `MaxAttemptsReached` annotation also retain the documented differences in
 [native-compatibility.md](native-compatibility.md).
 
