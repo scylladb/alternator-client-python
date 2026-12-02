@@ -16,9 +16,21 @@ Python, subinterpreters and clients inherited after fork are outside this scope.
 
 Compare the wheel SHA-256 values with the same-run build/installation receipts
 and summary. On trusted push builds, also download the complete attestation
-bundle and verify its workflow/source identity as described in
-[native/README.md](../native/README.md). PR artifacts do not receive trusted
-push attestations. `release_qualified: false` is intentional for this milestone.
+bundle and verify each wheel and its receipts against that run's workflow source:
+
+```sh
+gh attestation verify /path/to/downloaded.whl \
+  --bundle /path/to/native-attestation.sigstore.json \
+  --repo scylladb/alternator-client-python \
+  --signer-workflow scylladb/alternator-client-python/.github/workflows/native.yml \
+  --source-digest FULL_WORKFLOW_COMMIT_SHA --source-ref refs/heads/main \
+  --deny-self-hosted-runners
+```
+
+Use the actual trusted run's workflow commit and ref; a prepared source commit
+can differ from the workflow commit, so also compare the source commit in the
+same-run matrix/build receipts. Repeat verification for the base wheel and JSON
+receipts/summary. PR artifacts do not receive trusted push attestations. `release_qualified: false` is intentional for this milestone.
 A successful local build alone does not establish platform matrix qualification.
 
 ```sh
