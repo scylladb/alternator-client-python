@@ -236,6 +236,7 @@ jobs:
         env:
           SCYLLA_IMAGE: scylladb/scylla:2026.2.0@sha256:c69e29868793b1c3fdf1402c23df97df616702938fc60048ea20790e4a183145
         run: |
+          python scripts/testing/test_compose_network.py
           make scylla-start
           python scripts/native/targets.py --output dist-native/targets.json
       - name: Require full installed-wheel Scylla and DynamoDB Local integration

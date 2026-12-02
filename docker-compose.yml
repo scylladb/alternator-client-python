@@ -12,7 +12,8 @@ services:
     ports:
       - "8000:8000"
     networks:
-      - alb_python_network
+      alb_python_network:
+        ipv4_address: 172.43.0.6
     healthcheck:
       test: ["CMD", "curl", "--silent", "--output", "/dev/null", "http://localhost:8000"]
       interval: 2s
