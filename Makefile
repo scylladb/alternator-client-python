@@ -220,14 +220,11 @@ clean:
 	find . -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
 	find . -type f -name "*.pyc" -delete
 
-# Generate self-signed certificate for Alternator HTTPS
-.prepare-cert: tests/scylla/db.key tests/scylla/db.crt
-	chmod 644 tests/scylla/db.key tests/scylla/db.crt
-
-tests/scylla/db.key tests/scylla/db.crt:
-	openssl req -x509 -newkey rsa:4096 -keyout tests/scylla/db.key -out tests/scylla/db.crt \
-		-days 365 -nodes -subj '/CN=localhost' \
-		-addext 'subjectAltName=IP:172.43.0.2,IP:172.43.0.3,IP:172.43.0.4,DNS:localhost'
+# Validate cached/pre-existing certificates as well as new fixtures. Rustls
+# requires a leaf certificate; old CA:TRUE fixtures are regenerated here.
+.PHONY: .prepare-cert
+.prepare-cert:
+	python3 scripts/testing/scylla_certificate.py "$(CERT_DIR)"
 
 wait-for-alternator:
 	@echo "Waiting for Scylla cluster to be ready..."
@@ -283,8 +280,7 @@ cert-cache-load:
 	@if [ -f "$(CERT_CACHE_DIR)/db.key" ] && [ -f "$(CERT_CACHE_DIR)/db.crt" ]; then \
 		echo "Loading certificates from cache..."; \
 		cp "$(CERT_CACHE_DIR)/db.key" "$(CERT_CACHE_DIR)/db.crt" "$(CERT_DIR)/"; \
-		chmod 644 "$(CERT_DIR)/db.key" "$(CERT_DIR)/db.crt"; \
 	else \
 		echo "Certificate cache not found, generating..."; \
-		$(MAKE) .prepare-cert; \
 	fi
+	$(MAKE) .prepare-cert
