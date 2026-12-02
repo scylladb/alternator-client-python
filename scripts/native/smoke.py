@@ -13,9 +13,127 @@ import json
 import shutil
 import sys
 import sysconfig
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from email.parser import Parser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
+
+
+def requests_and_cleanup() -> None:
+    """Real Rust HTTP over loopback; scripted bytes are only a package smoke."""
+    from aiobotocore.client import AioBaseClient
+    from botocore.client import BaseClient
+    from botocore.serialize import JSONSerializer
+    from botocore.validate import ParamValidator
+
+    from alternator import Auth, Config
+    from alternator._experimental.rust import create_client
+    from alternator._experimental.rust.async_client import create_client as create_async
+
+    observed = []
+    item = {"pk": {"S": "smoke"}, "blob": {"B": "AP8="}}
+
+    class Peer(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+        def reply(self, value: object) -> None:
+            payload = json.dumps(value).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-amz-json-1.0")
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("x-amzn-RequestId", "native-wheel-smoke")
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def do_GET(self) -> None:
+            assert self.path.startswith("/localnodes")
+            self.reply(["127.0.0.1"])
+
+        def do_POST(self) -> None:
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            operation = self.headers["X-Amz-Target"].split(".")[-1]
+            observed.append(operation)
+            if operation == "PutItem":
+                assert body["Item"] == item
+                self.reply({})
+            elif operation == "GetItem":
+                self.reply({"Item": item})
+            else:
+                raise AssertionError(operation)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Peer)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    config = Config(seed_hosts=["127.0.0.1"], port=server.server_port)
+
+    def forbidden(*args: object, **kwargs: object) -> None:
+        raise AssertionError("native request used Python SDK")
+
+    def check_closed(client: object) -> None:
+        assert client.closed
+        assert client._delegate is None
+        assert client._native_client.closed
+        assert client._native_client._live_drivers() == 0
+
+    async def run_async() -> None:
+        client = await create_async(config, auth=Auth.disabled())
+        try:
+            await client.put_item(
+                TableName="smoke",
+                Item={"pk": {"S": "smoke"}, "blob": {"B": b"\x00\xff"}},
+            )
+            result = await client.get_item(
+                TableName="smoke", Key={"pk": {"S": "smoke"}}
+            )
+            assert result["Item"]["blob"] == {"B": b"\x00\xff"}
+        finally:
+            await client.close()
+            await client.close()
+        check_closed(client)
+        try:
+            await client.get_item(TableName="smoke", Key={"pk": {"S": "smoke"}})
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("closed async client accepted request")
+
+    try:
+        with (
+            patch.object(ParamValidator, "validate", forbidden),
+            patch.object(JSONSerializer, "serialize_to_request", forbidden),
+            patch.object(BaseClient, "_make_api_call", forbidden),
+            patch.object(AioBaseClient, "_make_api_call", forbidden),
+        ):
+            client = create_client(config, auth=Auth.disabled())
+            try:
+                client.put_item(
+                    TableName="smoke",
+                    Item={"pk": {"S": "smoke"}, "blob": {"B": b"\x00\xff"}},
+                )
+                result = client.get_item(TableName="smoke", Key={"pk": {"S": "smoke"}})
+                assert result["Item"]["blob"] == {"B": b"\x00\xff"}
+            finally:
+                client.close()
+                client.close()
+            check_closed(client)
+            try:
+                client.get_item(TableName="smoke", Key={"pk": {"S": "smoke"}})
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("closed sync client accepted request")
+            asyncio.run(run_async())
+        assert observed == ["PutItem", "GetItem", "PutItem", "GetItem"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+        assert not thread.is_alive()
 
 
 def main() -> None:
@@ -93,6 +211,7 @@ def main() -> None:
         assert "no running event loop" in str(error)
     else:
         raise AssertionError("Async bridge accepted a missing loop")
+    requests_and_cleanup()
     print(
         json.dumps(
             {
@@ -107,6 +226,8 @@ def main() -> None:
                         "shared_runtime",
                         "task_cleanup",
                         "base_import",
+                        "native_request",
+                        "cleanup",
                     ),
                     True,
                 ),

@@ -6,6 +6,20 @@ networks:
         - subnet: 172.43.0.0/16
 
 services:
+  dynamodb-local:
+    image: amazon/dynamodb-local:3.3.2@sha256:6ada631ec7aa5fc83446855eb17233e3dad184fec47477e8140c6c569cfe0c86
+    command: -jar DynamoDBLocal.jar -inMemory -sharedDb -disableTelemetry
+    ports:
+      - "8000:8000"
+    networks:
+      alb_python_network:
+        ipv4_address: 172.43.0.6
+    healthcheck:
+      test: ["CMD", "curl", "--silent", "--output", "/dev/null", "http://localhost:8000"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
   scylla-node1:
     image: "${SCYLLA_IMAGE:-scylladb/scylla:2026.2.0}"
     container_name: scylla-node1

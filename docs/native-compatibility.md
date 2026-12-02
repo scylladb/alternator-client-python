@@ -3,9 +3,10 @@
 This is the executable scope for issues [#131](https://github.com/scylladb/alternator-client-python/issues/131)
 and [#132](https://github.com/scylladb/alternator-client-python/issues/132). The
 native backend is staged: shared fixtures check the Python clients, and the
-native wheel supplies configuration, lifecycle, typed conversion and error
-interfaces. Native operation execution and Python facades remain follow-up
-work. The independent `alternator-client-rust-backend` distribution will
+native wheel supplies configuration, lifecycle, typed conversion, error mapping
+and execution of all ten data operations. Private sync and async Python facades
+are available; Linux integration coverage is described in [native-integration.md](native-integration.md); final wheel-matrix qualification remains staged.
+The independent `alternator-client-rust-backend` distribution will
 provide `_alternator_rust` wheels. The base package stays pure Python. Public
 `native` and `async-native` extras will require that distribution at the exact
 same Python release version; `async-native` also includes async Python
@@ -54,9 +55,11 @@ unknown arguments, missing required arguments and wrong argument types raise
 Native typed SDKs may reject malformed AttributeValue unions earlier than the
 Python backend or service. Exact validation text, validation timing for malformed
 values, JSON bytes/key ordering, retry timing and SDK-added headers are not
-compatibility promises. Service-side expression/transaction semantics still
-need the three-node Scylla integration suite: this fake peer supplies responses,
-not a DynamoDB interpreter.
+compatibility promises. Service-side expressions are checked on three-node Scylla. Scylla 2026.2 rejects
+both transaction APIs; the accepted internal qualification uses real DynamoDB
+Local transaction successes plus explicit Scylla rejection parity. See
+[native-integration.md](native-integration.md) for the pinned target and commands.
+The fake peer supplies responses, not a DynamoDB interpreter.
 
 ## Values, responses and errors
 
@@ -93,6 +96,11 @@ overwritten values remain in the original wire body. Native exception context
 also preserves the original wire body and headers for the facade.
 Header lookup is case-insensitive; retain server header values even when HTTP
 decompression changes the exposed body bytes.
+The native SDK does not generate Botocore's optional `MaxAttemptsReached`
+annotation. Botocore may add it even to a successful response when the current
+attempt reaches its configured limit. Native metadata retains the actual
+`RetryAttempts`, status, headers and request ID; body values cannot supply this
+SDK-specific annotation.
 Compare semantic responses and normalize only nondeterministic metadata, such
 as generated request IDs and Date. Do not remove empty or absent members during
 comparison.
@@ -110,7 +118,7 @@ need not duplicate Python HTTP implementation details:
 | Key affinity | NONE/RMW/ANY_WRITE and frozen explicit key map; native DescribeTable discovery and native retry policy; nondefault custom backoff rejected |
 | Auth and region | Disabled or static credentials, including session token; no implicit provider chain; signing region defaults to us-east-1 |
 | Compression | NONE/GZIP request body, threshold and gzip level; gzip/deflate response negotiation/decompression |
-| Header policy | Optimization bool accepted; custom whitelist/callback rejected |
+| Header policy | Optimization bool accepted with native fixed policy; explicitly configured User-Agent is retained; custom whitelist/callback rejected |
 | User agent | Static string/None or existing construction-time callback resolved once, frozen for native and Python delegate |
 | Retries | STANDARD only; max_attempts includes the initial request; legacy/adaptive rejected |
 | Timeouts | Connect timeout, bounded native request deadline from read_seconds, discovery request deadline; no exact socket-read equivalence |
@@ -120,6 +128,13 @@ need not duplicate Python HTTP implementation details:
 | TLS trust | Verified system and/or custom PEM CAs; fail construction if no usable roots |
 | Mutual TLS | PEM certificate chain and optional separate key; verification remains enabled |
 | Advanced TLS | Reject trust_all_certificates, disabled hostname checks, key logging and nondefault session-cache settings |
+
+Affinity retains the pinned Rust client's native node ordering. It uses a
+different deterministic generator from the Python backend, so the same key need
+not select the same coordinator across backends. Both retain stable per-key
+routing and batch-write coordinator voting, with node-order tie breaking and
+the remaining nodes available for retries. No Python routing callback runs on
+native data requests.
 
 `tests/contract/config_cases.py` provides valid Python configurations that native
 construction must reject with ConfigurationError before any data **or discovery**
@@ -147,7 +162,7 @@ Ordinary `make test-unit` runs both Python sync and async contracts. Targeted:
 ```sh
 uv run pytest tests/unit/test_backend_contract.py tests/unit/test_programmable_server.py
 uv run pytest tests/unit/test_backend_contract.py --contract-backend=python-sync
-# Once the explicit native extra is installed and rebuilt:
+# Once matching CI base/native wheels are installed:
 uv run pytest tests/unit/test_backend_contract.py --contract-backend=rust-sync --contract-backend=rust-async
 ```
 
@@ -175,7 +190,10 @@ scripted. It never installs topology system-table Scan handlers.
 `set_partition_key` still serves HASH-key DescribeTable metadata. GET scripts can
 supply malformed bodies, empty lists, HTTP errors, disconnects or held discovery
 I/O to exercise configured fallback chains and cancellation. Existing Python
-discovery exhaustion behavior remains unchanged. Native lifecycle tests require
+discovery exhaustion behavior remains unchanged. Native exhaustion retains the
+previous snapshot or initial seeds. A valid empty list advances explicit scope
+fallbacks; HTTP errors retain the snapshot and do not broaden scope. These
+differences are asserted by the native integration/failure suites. Native lifecycle tests require
 an explicitly rebuilt wheel containing the corrected upstream discovery; old
 system-table wheels do not provide current acceptance evidence.
 
@@ -206,7 +224,56 @@ remain. Rust response decoding supports gzip and both deflate forms while
 retaining original metadata and wire context. The Python error adapter uses
 cached models and creates no admin client.
 
-This is conversion/error qualification only. It does not expose execute methods
-or claim end-to-end native support. The existing exact-head core qualification
-and all 20 interpreter/platform wheel cells remain required before PR readiness;
-final dependency-pin qualification stays in #133.
+The #134 milestone qualified conversion and error mapping. Native execution
+and the private facades now use this layer. Exact-head core qualification and
+all 20 interpreter/platform wheel cells remain required for the final combined
+source; the merged dependency pin was qualified in Python PR #158.
+
+## Private facade usage (#137)
+
+Install the matching base and native CI wheels explicitly, including the Python
+async dependencies for async admin operations, paginators and waiters. There is
+no public native extra in this milestone. The ordinary Python factories remain
+independent of the wheel.
+
+```python
+from alternator import Config
+from alternator._experimental.rust import client
+
+with client(Config(seed_hosts=["127.0.0.1"], port=8000)) as connection:
+    connection.create_table(  # Lazily creates the existing Python admin client.
+        TableName="example",
+        KeySchema=[{"AttributeName": "pk", "KeyType": "HASH"}],
+        AttributeDefinitions=[{"AttributeName": "pk", "AttributeType": "S"}],
+        BillingMode="PAY_PER_REQUEST",
+    )
+    connection.put_item(TableName="example", Item={"pk": {"S": "key"}})
+    page = connection.get_paginator("scan")
+    for response in page.paginate(TableName="example"):
+        print(response["Items"])
+    connection.delete_table(TableName="example")
+```
+
+The async equivalent is `alternator._experimental.rust.async_client.client`.
+Use `async with`, await its methods, and iterate its paginators with `async for`.
+Both modules also provide explicit `create_client(config, auth=...)` and
+`close_client(client)` factories. The context aliases accept a Config, or
+host-only seeds with optional port/scheme/auth. SDK `boto_kwargs` are excluded.
+
+All ten data methods use native execution. Accessing `exceptions`, obtaining
+paginators and obtaining waiters creates no Python admin client. Query and scan
+paginators call the native methods; admin paginators and table waiters call the
+lazy delegate. Administration is limited to the explicit `ADMIN_METHODS` set in
+[`_facade.py`](../alternator/_experimental/rust/_facade.py): table and global-table
+management, backups/restores, import/export, tags, TTL, continuous backups,
+limits/endpoints, resource policies, contributor insights, Kinesis destinations
+and replica auto-scaling. PartiQL and other data APIs are never delegated.
+
+Sync close closes native admission immediately, drains native work, and waits
+for any already admitted cold admin operation before closing its Python client.
+Async close cancels and drains admitted admin calls, including lazy creation,
+and native work. Its owned cleanup finishes even if a close waiter is cancelled.
+Both release the frozen TLS files after delegate cleanup. Repeated close joins
+the same cleanup; new operations fail. Async operations and close must use the
+creating event loop. Explicit close/context management is required for complete
+cleanup; clients cannot be inherited after fork or shared across async loops.

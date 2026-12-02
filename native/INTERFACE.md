@@ -31,12 +31,17 @@ Rust values before releasing the GIL or spawning work. No runtime is owned or
 shut down by a client. The transport layer adds per-client task tracking, cancellation, loop affinity
 and shutdown without replacing this runtime.
 
-## Client boundary to implement in transport and converter changes
+## Client boundary
 
-Construction and close are exported by the transport implementation. Execution
-remains reserved for operation changes; the converter change exports the
-version-1 error classes described below. No successful placeholder data
-operations exist.
+Construction, close and data execution are exported. `execute` and
+`execute_async` support all ten data operations, including modern and legacy
+input members. Batch calls return unprocessed keys/items without resubmitting
+them. Transactions retain ordered responses, request tokens and cancellation
+reasons. Unknown operation names raise `NotImplementedError`.
+Both entrypoints convert inputs under the GIL, then use the routed Rust client
+through `Client::run` for retries, cancellation and final-attempt metadata.
+Async-created clients enforce their creating loop for both data entrypoints;
+raw sync close remains available after that loop has gone away.
 
 | Boundary | Signature and behavior |
 | --- | --- |
@@ -77,15 +82,16 @@ facade to `ConfigurationError`. Unsupported data operations raise
 Every operation remains unavailable or raises explicitly until implemented.
 There is no implicit Python fallback after a native error.
 
-## Python integration to implement in the facade change
+## Python integration (#137)
 
 The explicit sync factories live under `alternator._experimental.rust` and the
 async equivalents under `alternator._experimental.rust.async_client`, matching
 the P1 contract factory. Both expose `create_client`, `close_client` and `client`.
 Factories call `load_extension()` before constructing native state. Paginators
 for query/scan invoke facade data methods. Only the documented lazy admin
-allowlist and waiters may create a Python delegate. This document does not add
-public extras or expose unfinished factories.
+allowlist and waiters may create a Python delegate. The private factories and context managers are available. Public extras remain
+separate. The explicit admin allowlist and cleanup behavior are documented in
+[the compatibility contract](../docs/native-compatibility.md#private-facade-usage-137).
 
 
 ## Frozen construction schema (transport implementation)
@@ -139,7 +145,8 @@ Python socket-read or retry timing. TLS always verifies chains and hostname.
 Rust `client::Client::run` is the sole complete-operation admission/registry seam.
 It returns `(SDK output, metadata::OperationMetadata)` or `registry::Closed`.
 OperationMetadata owns `attempts: u32` (including attempts without responses)
-and `responses: Vec<AttemptResponse>`; it dereferences to the response slice.
+and `responses: Vec<AttemptResponse>`, plus the last routed endpoint as
+`endpoint_url: Option<String>`; it dereferences to the response slice.
 Each captured response owns status, original wire header values as byte vectors,
 complete wire body and one-based SDK attempt count. Header names are strings;
 `request_id()` exposes a UTF-8 request ID when present, including ordinary ASCII
@@ -147,7 +154,9 @@ IDs. A native SDK interceptor records every actual attempt in the operation scop
 and attaches its number to a private request extension. This preserves correct
 RetryAttempts with header optimization, previous connection failures and final
 errors without any HTTP response. RetryAttempts is attempts.saturating_sub(1).
-Discovery has no operation capture scope. P5 converts these values into its response/error dictionaries.
+Discovery has no operation capture scope. The last routed endpoint is captured
+for timeout errors, including attempts without an HTTP response. Execution
+converts these values into its response/error dictionaries.
 
 Close closes admission synchronously, starts one cancellation-safe cleanup task
 on the shared runtime, joins upstream shutdown, drains registrations, clears
@@ -227,6 +236,6 @@ status/header-code fallback. Generic server errors retain their status-based
 ServiceError fallback. Complete-operation deadlines map to ReadTimeoutError
 under the existing native timeout policy.
 
-These additions retain interface version 1. Converter types and Rust projection
-helpers are available for #135/#136; no execute methods, public factories, or
-successful data-operation placeholders are exported by this change.
+All ten operations and the private Python facades use these converters and
+projection helpers. These additions retain interface version 1; no public
+installation extra or automatic backend selection is introduced.

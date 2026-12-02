@@ -1,15 +1,40 @@
 # Copyright ScyllaDB, Inc.
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-# http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
+# SPDX-License-Identifier: Apache-2.0
 
-"""Experimental Rust integration. Client factories arrive with transport support."""
+"""Explicit experimental native clients; ordinary imports never load Rust."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from typing import Literal
+
+from alternator._experimental.rust._facade import (
+    DEFAULT_PORT,
+    NativeClient,
+    context_config,
+    create_client,
+)
+from alternator.config import Auth, Config
+
+__all__ = ["client", "close_client", "create_client"]
+
+
+def close_client(client: NativeClient) -> None:
+    """Idempotently close native work, any Python delegate and frozen files."""
+    client.close()
+
+
+@contextmanager
+def client(
+    seeds: Sequence[str] | Config | None = None,
+    *,
+    port: int = DEFAULT_PORT,
+    scheme: Literal["http", "https"] = "http",
+    auth: Auth | None = None,
+) -> Iterator[NativeClient]:
+    instance = create_client(context_config(seeds, port, scheme), auth=auth)
+    try:
+        yield instance
+    finally:
+        instance.close()

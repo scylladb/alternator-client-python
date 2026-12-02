@@ -44,6 +44,16 @@ fn _runtime_initialized() -> bool {
     runtime::initialized()
 }
 
+/// Benchmark the generated conversion boundary without transport or serialization.
+#[pyfunction]
+fn _benchmark_conversion<'py>(
+    py: Python<'py>,
+    operation: &str,
+    value: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyAny>> {
+    crate::conversion::Input::from_python(operation, value)?.to_python(py, None)
+}
+
 #[pymodule(gil_used = true)]
 fn _alternator_rust(module: &Bound<'_, PyModule>) -> PyResult<()> {
     let sys = module.py().import("sys")?;
@@ -69,5 +79,6 @@ fn _alternator_rust(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(_runtime_id, module)?)?;
     module.add_function(wrap_pyfunction!(_runtime_id_async, module)?)?;
     module.add_function(wrap_pyfunction!(_runtime_initialized, module)?)?;
+    module.add_function(wrap_pyfunction!(_benchmark_conversion, module)?)?;
     Ok(())
 }

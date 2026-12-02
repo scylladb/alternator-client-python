@@ -89,3 +89,18 @@ assert asyncio.run(run()) == asyncio.run(run())
 def test_async_bridge_requires_a_running_loop() -> None:
     with pytest.raises(RuntimeError, match="no running event loop"):
         native._runtime_id_async()
+
+
+def test_benchmark_conversion_is_owned_and_has_no_runtime(tmp_path: Path) -> None:
+    _run_isolated(
+        """
+import _alternator_rust as native
+assert not native._runtime_initialized()
+value = {"TableName": "benchmark", "Item": {"pk": {"S": "key"}, "value": {"B": bytearray(b"payload")}}}
+result = native._benchmark_conversion("PutItem", value)
+value["Item"]["value"]["B"][0] = 0
+assert result["Item"]["value"]["B"] == b"payload"
+assert not native._runtime_initialized()
+""",
+        tmp_path,
+    )

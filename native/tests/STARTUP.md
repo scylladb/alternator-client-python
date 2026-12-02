@@ -12,7 +12,12 @@ Each runtime's signal driver duplicates the receiver and owns that duplicate.
 Only the two original process-global endpoints may persist; the duplicate,
 reactor, waker and every other runtime descriptor must close.
 
-`startup_context.py build` creates a fresh target directory used only for one
+`startup_context.py build` runs compiler discovery, Cargo metadata and maturin
+from the native project directory, regardless of caller cwd. It rejects an actual
+`rustc -vV` release that differs from the committed toolchain pin before building;
+verification rejects a mismatched compiler in retained context as well.
+
+It creates a fresh target directory used only for one
 normal release wheel build. It binds the exact wheel/extension hashes to its
 actual compiled Tokio fingerprint, current native source/lock and independently
 anchored source contracts. A dev or all-features graph, stale target directory,

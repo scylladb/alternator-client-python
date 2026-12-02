@@ -79,6 +79,9 @@ jobs:
       - name: Install dependencies
         run: make install
 
+      - name: Check cluster address reservations
+        run: uv run python scripts/testing/test_compose_network.py
+
       - name: Start 3-node Scylla cluster with TLS
         run: make scylla-start
 

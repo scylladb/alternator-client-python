@@ -87,3 +87,14 @@ def adapt_error(error: Exception, native: ModuleType) -> Exception:
         if category == "tls":
             return exceptions.SSLError(endpoint_url=endpoint, error=error)
     return error
+
+
+def adapt_admin_error(error: exceptions.ClientError) -> exceptions.ClientError:
+    """Give delegated errors the same cached modeled classes as native errors."""
+    exception_type = cast(
+        type[exceptions.ClientError],
+        service_exceptions().from_code(error.response["Error"]["Code"]),
+    )
+    if isinstance(error, exception_type):
+        return error
+    return exception_type(error.response, error.operation_name)
