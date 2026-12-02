@@ -46,6 +46,16 @@ class ToolchainTests(unittest.TestCase):
                 finally:
                     os.chdir(previous)
 
+    def test_cargo_compiler_override_cannot_bypass_actual_pin_guard(self) -> None:
+        native = Path(__file__).resolve().parents[2] / "native"
+        for variable in ("RUSTC", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER"):
+            with (
+                tempfile.TemporaryDirectory() as output,
+                patch.dict(os.environ, {variable: "/wrong/rustc"}),
+                self.assertRaisesRegex(ValueError, "compiler overrides"),
+            ):
+                startup.build(argparse.Namespace(native=native, output=Path(output)))
+
     def test_actual_output_and_pin_must_agree(self) -> None:
         native = Path(__file__).resolve().parents[2] / "native"
         startup.pinned_compiler(native, "rustc 1.94.1 (pin)\nrelease: 1.94.1\n")

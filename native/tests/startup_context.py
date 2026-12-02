@@ -15,6 +15,7 @@ import argparse
 import hashlib
 import importlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -116,6 +117,13 @@ def build(args: argparse.Namespace) -> None:
     native = args.native.resolve()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
+    require(
+        not any(
+            os.environ.get(name)
+            for name in ("RUSTC", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER")
+        ),
+        "compiler overrides cannot establish pinned wheel qualification",
+    )
     rustc = subprocess.check_output(["rustc", "-vV"], cwd=native, text=True)
     pinned_compiler(native, rustc)
     before = source_files(native)

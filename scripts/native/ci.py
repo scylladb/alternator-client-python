@@ -915,6 +915,8 @@ def integration_checks(args: argparse.Namespace) -> None:
         command.extend(
             [
                 "--timeout=120",
+                "-o",
+                "asyncio_mode=auto",
                 "--integration-sync-backend=python",
                 "--integration-sync-backend=rust",
             ]
