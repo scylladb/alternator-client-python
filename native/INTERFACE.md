@@ -82,15 +82,16 @@ facade to `ConfigurationError`. Unsupported data operations raise
 Every operation remains unavailable or raises explicitly until implemented.
 There is no implicit Python fallback after a native error.
 
-## Python integration to implement in the facade change
+## Python integration (#137)
 
 The explicit sync factories live under `alternator._experimental.rust` and the
 async equivalents under `alternator._experimental.rust.async_client`, matching
 the P1 contract factory. Both expose `create_client`, `close_client` and `client`.
 Factories call `load_extension()` before constructing native state. Paginators
 for query/scan invoke facade data methods. Only the documented lazy admin
-allowlist and waiters may create a Python delegate. This document does not add
-public extras or expose unfinished factories.
+allowlist and waiters may create a Python delegate. The private factories and context managers are available. Public extras remain
+separate. The explicit admin allowlist and cleanup behavior are documented in
+[the compatibility contract](../docs/native-compatibility.md#private-facade-usage-137).
 
 
 ## Frozen construction schema (transport implementation)
@@ -235,6 +236,6 @@ status/header-code fallback. Generic server errors retain their status-based
 ServiceError fallback. Complete-operation deadlines map to ReadTimeoutError
 under the existing native timeout policy.
 
-These additions retain interface version 1. The six item/query/scan operations
-use these converters and projection helpers. Batch/transaction execution and
-public Python factories remain separate changes.
+All ten operations and the private Python facades use these converters and
+projection helpers. These additions retain interface version 1; no public
+installation extra or automatic backend selection is introduced.

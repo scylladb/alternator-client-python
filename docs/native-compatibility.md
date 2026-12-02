@@ -4,7 +4,8 @@ This is the executable scope for issues [#131](https://github.com/scylladb/alter
 and [#132](https://github.com/scylladb/alternator-client-python/issues/132). The
 native backend is staged: shared fixtures check the Python clients, and the
 native wheel supplies configuration, lifecycle, typed conversion, error mapping
-and execution of all ten data operations. Python facades remain follow-up work.
+and execution of all ten data operations. Private sync and async Python facades
+are available; complete integration and wheel qualification remain staged.
 The independent `alternator-client-rust-backend` distribution will
 provide `_alternator_rust` wheels. The base package stays pure Python. Public
 `native` and `async-native` extras will require that distribution at the exact
@@ -159,7 +160,7 @@ Ordinary `make test-unit` runs both Python sync and async contracts. Targeted:
 ```sh
 uv run pytest tests/unit/test_backend_contract.py tests/unit/test_programmable_server.py
 uv run pytest tests/unit/test_backend_contract.py --contract-backend=python-sync
-# Once the explicit native extra is installed and rebuilt:
+# Once matching CI base/native wheels are installed:
 uv run pytest tests/unit/test_backend_contract.py --contract-backend=rust-sync --contract-backend=rust-async
 ```
 
@@ -218,7 +219,56 @@ remain. Rust response decoding supports gzip and both deflate forms while
 retaining original metadata and wire context. The Python error adapter uses
 cached models and creates no admin client.
 
-This is conversion/error qualification only. It does not expose execute methods
-or claim end-to-end native support. The existing exact-head core qualification
-and all 20 interpreter/platform wheel cells remain required before PR readiness;
-final dependency-pin qualification stays in #133.
+The #134 milestone qualified conversion and error mapping. Native execution
+and the private facades now use this layer. Exact-head core qualification and
+all 20 interpreter/platform wheel cells remain required for the final combined
+source; the merged dependency pin was qualified in Python PR #158.
+
+## Private facade usage (#137)
+
+Install the matching base and native CI wheels explicitly, including the Python
+async dependencies for async admin operations, paginators and waiters. There is
+no public native extra in this milestone. The ordinary Python factories remain
+independent of the wheel.
+
+```python
+from alternator import Config
+from alternator._experimental.rust import client
+
+with client(Config(seed_hosts=["127.0.0.1"], port=8000)) as connection:
+    connection.create_table(  # Lazily creates the existing Python admin client.
+        TableName="example",
+        KeySchema=[{"AttributeName": "pk", "KeyType": "HASH"}],
+        AttributeDefinitions=[{"AttributeName": "pk", "AttributeType": "S"}],
+        BillingMode="PAY_PER_REQUEST",
+    )
+    connection.put_item(TableName="example", Item={"pk": {"S": "key"}})
+    page = connection.get_paginator("scan")
+    for response in page.paginate(TableName="example"):
+        print(response["Items"])
+    connection.delete_table(TableName="example")
+```
+
+The async equivalent is `alternator._experimental.rust.async_client.client`.
+Use `async with`, await its methods, and iterate its paginators with `async for`.
+Both modules also provide explicit `create_client(config, auth=...)` and
+`close_client(client)` factories. The context aliases accept a Config, or
+host-only seeds with optional port/scheme/auth. SDK `boto_kwargs` are excluded.
+
+All ten data methods use native execution. Accessing `exceptions`, obtaining
+paginators and obtaining waiters creates no Python admin client. Query and scan
+paginators call the native methods; admin paginators and table waiters call the
+lazy delegate. Administration is limited to the explicit `ADMIN_METHODS` set in
+[`_facade.py`](../alternator/_experimental/rust/_facade.py): table and global-table
+management, backups/restores, import/export, tags, TTL, continuous backups,
+limits/endpoints, resource policies, contributor insights, Kinesis destinations
+and replica auto-scaling. PartiQL and other data APIs are never delegated.
+
+Sync close closes native admission immediately, drains native work, and waits
+for any already admitted cold admin operation before closing its Python client.
+Async close cancels and drains admitted admin calls, including lazy creation,
+and native work. Its owned cleanup finishes even if a close waiter is cancelled.
+Both release the frozen TLS files after delegate cleanup. Repeated close joins
+the same cleanup; new operations fail. Async operations and close must use the
+creating event loop. Explicit close/context management is required for complete
+cleanup; clients cannot be inherited after fork or shared across async loops.

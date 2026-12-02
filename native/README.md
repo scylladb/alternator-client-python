@@ -7,7 +7,9 @@ distribution. Its static Python release version matches
 This package supplies interface version 1, the shared runtime, validated
 private native constructors and per-client HTTP transport/lifecycle. Typed
 request/response conversion, error mapping and all ten data operations are
-available through both native entrypoints. Python facades remain staged. See
+available through both native entrypoints and the private Python facades under
+`alternator._experimental.rust`. Complete integration and wheel qualification
+remain staged. See
 [INTERFACE.md](INTERFACE.md) for the frozen configuration and client contract.
 
 Only GIL-enabled CPython 3.10–3.14 is supported. Release wheels target
@@ -26,7 +28,7 @@ uv venv .venv
 uv pip install --python .venv/bin/python -e '.[dev,async]' maturin==1.15.0
 (cd native && ../.venv/bin/maturin build --release --locked --interpreter ../.venv/bin/python --out ../dist/native)
 uv pip install --python .venv/bin/python dist/native/*.whl
-.venv/bin/python -m pytest native/tests/test_extension.py native/tests/test_client_lifecycle.py native/tests/test_operations.py
+.venv/bin/python -m pytest native/tests/test_extension.py native/tests/test_client_lifecycle.py native/tests/test_facades.py native/tests/test_operations.py
 ```
 
 Run the Rust core independently of Python or extension-module linking:
