@@ -499,3 +499,155 @@ def _async_context_close_regression() -> None:
         assert instance._admin_tasks == set()
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("asynchronous", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize(
+    "system_roots", [False, True], ids=["custom-only", "system-custom"]
+)
+async def test_lazy_delegate_uses_frozen_trust_bundle(
+    asynchronous: bool,
+    system_roots: bool,
+    extension: Extension,
+    tmp_path: Any,  # noqa: ANN401 -- pytest path fixture
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ssl
+    from pathlib import Path
+
+    from alternator import TLS
+
+    ca = tmp_path / "custom.pem"
+    original = b"custom-certificate\n"
+    ca.write_bytes(original)
+    callbacks: list[str] = []
+    bundles: list[Path] = []
+    system = SimpleNamespace(get_ca_certs=lambda **_kwargs: [b"system-der"])
+    monkeypatch.setattr(ssl, "create_default_context", lambda: system)
+    monkeypatch.setattr(ssl, "DER_cert_to_PEM_cert", lambda _der: "system-root\n")
+
+    def customize(_base: str) -> str:
+        callbacks.append("callback")
+        return "frozen-agent"
+
+    def inspect_options(options: dict[str, Any]) -> None:
+        bundle = Path(options["verify"])
+        bundles.append(bundle)
+        expected = (b"system-root\n" if system_roots else b"") + original
+        assert bundle.read_bytes() == expected
+        assert bundle.stat().st_mode & 0o777 == 0o600
+
+    # Patch the real legacy factories, so the private delegate forwarding itself
+    # is covered without giving legacy Python Config new TLS behavior.
+    def create_sync(config: Config, **options: Any) -> object:  # noqa: ANN401 -- SDK factory options
+        inspect_options(options)
+        assert config.user_agent == "frozen-agent"
+        return SimpleNamespace(list_tables=lambda: {"TableNames": []})
+
+    async def create_async(config: Config, **options: Any) -> object:  # noqa: ANN401 -- SDK factory options
+        inspect_options(options)
+        assert config.user_agent == "frozen-agent"
+
+        async def list_tables() -> dict[str, object]:
+            return {"TableNames": []}
+
+        return SimpleNamespace(list_tables=list_tables)
+
+    import importlib
+
+    monkeypatch.setattr(
+        importlib.import_module("alternator.client"), "create_client", create_sync
+    )
+    monkeypatch.setattr(
+        importlib.import_module("alternator.async_client"),
+        "create_async_client",
+        create_async,
+    )
+    monkeypatch.setattr(_facade, "close_sync_delegate", lambda _delegate: None)
+
+    async def close_async(_delegate: object) -> None:
+        pass
+
+    monkeypatch.setattr(async_rust, "close_async_delegate", close_async)
+    config = Config(
+        ["127.0.0.1"],
+        8000,
+        scheme="https",
+        user_agent=customize,
+        tls=TLS(custom_ca_cert_paths=(ca,), trust_system_ca_certs=system_roots),
+    )
+    instance: Any = (
+        await async_rust.create_client(config)
+        if asynchronous
+        else rust.create_client(config)
+    )
+    bundle = Path(instance._prepared.delegate_options()["verify"])
+    ca.write_bytes(b"changed-after-construction")
+    try:
+        assert instance._delegate is None
+        for _ in range(2):
+            response = (
+                await instance.list_tables() if asynchronous else instance.list_tables()
+            )
+            assert response == {"TableNames": []}
+        assert callbacks == ["callback"]
+        assert bundles == [bundle]
+        assert extension.configs[0]["ca_pem"] == [original]
+    finally:
+        if asynchronous:
+            await instance.close()
+        else:
+            instance.close()
+    assert not bundle.exists()
+
+
+@pytest.mark.parametrize("asynchronous", [False, True], ids=["sync", "async"])
+async def test_failed_native_creation_removes_actual_frozen_tls_bundle(
+    asynchronous: bool,
+    extension: Extension,
+    tmp_path: Any,  # noqa: ANN401 -- pytest path fixture
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pathlib import Path
+
+    from alternator import TLS
+
+    ca = tmp_path / "custom.pem"
+    ca.write_bytes(b"frozen-certificate")
+    bundles: list[Path] = []
+    callbacks: list[str] = []
+
+    def tracking(config: Config, auth: Any = None) -> Any:  # noqa: ANN401 -- snapshot tracker
+        prepared = prepare_config(config, auth)
+        bundles.append(Path(prepared.delegate_options()["verify"]))
+        assert bundles[-1].exists()
+        return prepared
+
+    def customize(_base: str) -> str:
+        callbacks.append("callback")
+        return "agent"
+
+    def fail(_config: object) -> None:
+        raise ValueError("injected TLS constructor failure")
+
+    async def fail_async(_config: object) -> None:
+        fail(_config)
+
+    monkeypatch.setattr(_facade, "prepare_config", tracking)
+    monkeypatch.setattr(async_rust, "prepare_config", tracking)
+    monkeypatch.setattr(extension, "create_client", fail)
+    monkeypatch.setattr(extension, "create_client_async", fail_async)
+    config = Config(
+        ["127.0.0.1"],
+        8000,
+        scheme="https",
+        tls=TLS.with_custom_ca(ca),
+        user_agent=customize,
+    )
+    with pytest.raises(ConfigurationError, match="injected TLS"):
+        if asynchronous:
+            await async_rust.create_client(config)
+        else:
+            rust.create_client(config)
+    assert callbacks == ["callback"]
+    assert len(bundles) == 1 and not bundles[0].exists()

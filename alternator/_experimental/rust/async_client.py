@@ -42,7 +42,9 @@ async def _finish_cleanup(task: asyncio.Future[None]) -> None:
 async def create_async_delegate(prepared: PreparedConfig) -> Any:  # noqa: ANN401 -- SDK client
     from alternator.async_client import create_async_client
 
-    return await create_async_client(prepared.delegate_config(), auth=prepared.auth)
+    return await create_async_client(
+        prepared.delegate_config(), auth=prepared.auth, **prepared.delegate_options()
+    )
 
 
 async def close_async_delegate(delegate: Any) -> None:  # noqa: ANN401 -- SDK client

@@ -131,7 +131,9 @@ def create_sync_delegate(prepared: PreparedConfig) -> Any:  # noqa: ANN401 -- SD
     """Import the existing Python factory only for an admitted admin call."""
     from alternator.client import create_client
 
-    return create_client(prepared.delegate_config(), auth=prepared.auth)
+    return create_client(
+        prepared.delegate_config(), auth=prepared.auth, **prepared.delegate_options()
+    )
 
 
 def close_sync_delegate(delegate: Any) -> None:  # noqa: ANN401 -- SDK client

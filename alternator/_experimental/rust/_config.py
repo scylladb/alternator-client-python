@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import ipaddress
 import math
+import ssl
 import sys
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -169,6 +170,13 @@ class PreparedConfig:
                 table_pk_attributes=dict(self._config.key_affinity.table_pk_attributes),
             ),
         )
+
+    def delegate_options(self) -> dict[str, Any]:
+        """Botocore needs its own verify bundle in addition to discovery TLS."""
+        if self._config.scheme == "https" and self._ca_pem:
+            assert self._tls_files is not None
+            return {"verify": str(Path(self._tls_files.name) / "delegate-ca.pem")}
+        return {}
 
     def native_config(self) -> dict[str, Any]:
         """Return the v1 owned Python-to-Rust mapping (no user callbacks)."""
@@ -371,6 +379,18 @@ def prepare_config(config: Config, auth: Auth | None = None) -> PreparedConfig:
                 path.chmod(0o600)
                 frozen_paths.append(path)
             ca_paths = tuple(frozen_paths)
+            if ca_pem:
+                roots = (
+                    ssl.create_default_context().get_ca_certs(binary_form=True)
+                    if config.tls.trust_system_ca_certs
+                    else []
+                )
+                bundle = b"".join(
+                    ssl.DER_cert_to_PEM_cert(root).encode("ascii") for root in roots
+                ) + b"\n".join(ca_pem)
+                path = directory / "delegate-ca.pem"
+                path.write_bytes(bundle)
+                path.chmod(0o600)
             if cert_pem is not None:
                 cert = directory / "client.pem"
                 cert.write_bytes(cert_pem)
