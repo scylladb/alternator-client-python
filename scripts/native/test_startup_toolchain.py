@@ -48,7 +48,14 @@ class ToolchainTests(unittest.TestCase):
 
     def test_cargo_compiler_override_cannot_bypass_actual_pin_guard(self) -> None:
         native = Path(__file__).resolve().parents[2] / "native"
-        for variable in ("RUSTC", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER"):
+        for variable in (
+            "RUSTC",
+            "RUSTC_WRAPPER",
+            "RUSTC_WORKSPACE_WRAPPER",
+            "CARGO_BUILD_RUSTC",
+            "CARGO_BUILD_RUSTC_WRAPPER",
+            "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER",
+        ):
             with (
                 tempfile.TemporaryDirectory() as output,
                 patch.dict(os.environ, {variable: "/wrong/rustc"}),

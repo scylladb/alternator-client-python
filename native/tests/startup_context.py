@@ -120,12 +120,29 @@ def build(args: argparse.Namespace) -> None:
     require(
         not any(
             os.environ.get(name)
-            for name in ("RUSTC", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER")
+            for name in (
+                "RUSTC",
+                "RUSTC_WRAPPER",
+                "RUSTC_WORKSPACE_WRAPPER",
+                "CARGO_BUILD_RUSTC",
+                "CARGO_BUILD_RUSTC_WRAPPER",
+                "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER",
+            )
         ),
         "compiler overrides cannot establish pinned wheel qualification",
     )
-    rustc = subprocess.check_output(["rustc", "-vV"], cwd=native, text=True)
+    compiler = shutil.which("rustc") or "rustc"
+    rustc = subprocess.check_output([compiler, "-vV"], cwd=native, text=True)
     pinned_compiler(native, rustc)
+    # Explicit environment settings take precedence over Cargo configuration
+    # files as well. Compile through the exact queried compiler, without a
+    # user/home configuration wrapper substituting a different compiler.
+    build_env = {
+        **os.environ,
+        "RUSTC": compiler,
+        "RUSTC_WRAPPER": "",
+        "RUSTC_WORKSPACE_WRAPPER": "",
+    }
     before = source_files(native)
     target = Path(tempfile.mkdtemp(prefix="normal-startup-build-", dir=output))
     wheels = target / "wheels"
@@ -149,6 +166,7 @@ def build(args: argparse.Namespace) -> None:
         subprocess.run(
             command,
             cwd=native,
+            env=build_env,
             check=True,
             stdout=log,
             stderr=subprocess.STDOUT,
@@ -191,6 +209,7 @@ def build(args: argparse.Namespace) -> None:
                 "extension",
             ],
             cwd=native,
+            env=build_env,
             text=True,
         )
     )
@@ -233,6 +252,7 @@ def build(args: argparse.Namespace) -> None:
         "build_command": command,
         "build_target": str(target),
         "rustc": rustc,
+        "compiler_command": [compiler, "-vV"],
     }
     context_path = output / "startup-context.json"
     context_path.write_text(json.dumps(context, indent=2) + "\n")
