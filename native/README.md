@@ -117,3 +117,11 @@ linking disabled. It exercises the shared fixtures and every reachable model
 member without Python SDK serialization or transport. Default Rust core tests
 still exclude PyO3. Maturin continues to build only the `extension` feature;
 converter tests do not change the normal-wheel Tokio feature fingerprint.
+
+## Internal evaluation
+
+See [the tester guide](../docs/native-testing.md) for matching CI wheel installation,
+private factories, supported operations, discovery permissions, cleanup and the
+reproducible Python-versus-Rust benchmark grid. `_benchmark_conversion` is a
+private measurement diagnostic using the generated owned request conversion;
+it performs no serialization, network request or runtime initialization.
