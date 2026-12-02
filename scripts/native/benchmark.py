@@ -12,6 +12,7 @@ import argparse
 import asyncio
 import concurrent.futures
 import hashlib
+import importlib
 import importlib.metadata
 import json
 import os
@@ -327,7 +328,12 @@ def environment() -> dict[str, Any]:
         "aiobotocore",
         "aiohttp",
     )
-    extension = Path(_alternator_rust.__file__)
+    native = (
+        importlib.import_module("_alternator_rust._alternator_rust")
+        if hasattr(_alternator_rust, "__path__")
+        else _alternator_rust
+    )
+    extension = Path(native.__file__)
     return {
         "python": sys.version,
         "platform": platform.platform(),

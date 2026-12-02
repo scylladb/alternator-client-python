@@ -4,7 +4,11 @@
 
 from __future__ import annotations
 
+import hashlib
+import tempfile
 import unittest
+import zipfile
+from pathlib import Path
 
 from benchmark import (
     CONCURRENCIES,
@@ -16,6 +20,7 @@ from benchmark import (
     validate_grid,
     validate_response,
 )
+from benchmark_ci import validate_extension_digest
 
 
 class BenchmarkValidityTests(unittest.TestCase):
@@ -56,6 +61,18 @@ class BenchmarkValidityTests(unittest.TestCase):
                 )
         with self.assertRaisesRegex(ValueError, "Payload"):
             validate_response("get_item", {**metadata, "Item": item(16)}, 1, "table")
+
+    def test_extension_digest_rejects_package_wrapper(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            wheel = Path(directory) / "native.whl"
+            with zipfile.ZipFile(wheel, "w") as archive:
+                archive.writestr("_alternator_rust/__init__.py", b"wrapper")
+                archive.writestr("_alternator_rust/native.so", b"compiled extension")
+            validate_extension_digest(
+                wheel, hashlib.sha256(b"compiled extension").hexdigest()
+            )
+            with self.assertRaisesRegex(ValueError, "extension differs"):
+                validate_extension_digest(wheel, hashlib.sha256(b"wrapper").hexdigest())
 
     def test_percentile_interpolation(self) -> None:
         self.assertAlmostEqual(percentile([0.004, 0.001, 0.002, 0.003], 0.50), 2.5)

@@ -5,11 +5,13 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import shutil
 import subprocess
 import tempfile
 import venv
+import zipfile
 from pathlib import Path
 
 from ci import (
@@ -23,6 +25,16 @@ from ci import (
     validate_targets,
     verify_build,
 )
+
+
+def validate_extension_digest(wheel: Path, measured: str) -> None:
+    with zipfile.ZipFile(wheel) as archive:
+        members = [name for name in archive.namelist() if name.endswith(".so")]
+        require(len(members) == 1, "Expected one Linux extension in benchmark wheel")
+        require(
+            hashlib.sha256(archive.read(members[0])).hexdigest() == measured,
+            "Benchmark imported extension differs from sealed wheel",
+        )
 
 
 def main() -> None:
@@ -93,6 +105,13 @@ def main() -> None:
         )
         report = json.loads((results / "results.json").read_bytes())
         require(report.get("complete") is True, "Incomplete benchmark report")
+        validate_extension_digest(
+            wheel, report["environment"]["native_extension_sha256"]
+        )
+        require(
+            Path(report["environment"]["native_import"]).is_relative_to(environment),
+            "Benchmark imported extension outside fresh environment",
+        )
         report["targets"] = targets
         report["build"] = build
         report["base_sha256"] = digest(base)
