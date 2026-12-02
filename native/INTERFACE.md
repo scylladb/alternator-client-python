@@ -34,9 +34,10 @@ and shutdown without replacing this runtime.
 ## Client boundary
 
 Construction, close and data execution are exported. `execute` and
-`execute_async` support `GetItem`, `PutItem`, `UpdateItem`, `DeleteItem`, `Query`
-and `Scan`, including modern and legacy input members. Batch and transaction
-operations remain staged and raise `NotImplementedError`, as do unknown names.
+`execute_async` support all ten data operations, including modern and legacy
+input members. Batch calls return unprocessed keys/items without resubmitting
+them. Transactions retain ordered responses, request tokens and cancellation
+reasons. Unknown operation names raise `NotImplementedError`.
 Both entrypoints convert inputs under the GIL, then use the routed Rust client
 through `Client::run` for retries, cancellation and final-attempt metadata.
 Async-created clients enforce their creating loop for both data entrypoints;

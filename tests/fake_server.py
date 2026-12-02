@@ -131,8 +131,10 @@ class FakeAlternatorServer:
         self._thread: threading.Thread | None = None
         self._scheme = "http"
 
-    def start(self, *, ssl_context: ssl.SSLContext | None = None) -> None:
-        """Bind an ephemeral loopback port, optionally with verified/mutual TLS."""
+    def start(
+        self, *, ssl_context: ssl.SSLContext | None = None, host: str = "127.0.0.1"
+    ) -> None:
+        """Bind an ephemeral port, optionally with TLS or a routing-test listener."""
         if self._server is not None:
             raise RuntimeError("fake Alternator server is already started")
         self._stopping.clear()
@@ -267,7 +269,7 @@ class FakeAlternatorServer:
                     if connection is not request:
                         connection.close()
 
-        self._server = Server(("127.0.0.1", 0), Handler)
+        self._server = Server((host, 0), Handler)
         self._scheme = "https" if ssl_context is not None else "http"
         self._thread = threading.Thread(
             target=self._server.serve_forever,

@@ -6,9 +6,8 @@ distribution. Its static Python release version matches
 `alternator/_version.py`; the internal Cargo crate version is independent.
 This package supplies interface version 1, the shared runtime, validated
 private native constructors and per-client HTTP transport/lifecycle. Typed
-request/response conversion, error mapping and execution of `GetItem`, `PutItem`,
-`UpdateItem`, `DeleteItem`, `Query` and `Scan` are available through both native
-entrypoints. Batch/transaction execution and Python facades remain staged. See
+request/response conversion, error mapping and all ten data operations are
+available through both native entrypoints. Python facades remain staged. See
 [INTERFACE.md](INTERFACE.md) for the frozen configuration and client contract.
 
 Only GIL-enabled CPython 3.10–3.14 is supported. Release wheels target
@@ -85,9 +84,9 @@ are recorded in [tests/STARTUP.md](tests/STARTUP.md). Before the dependent Pytho
 PR becomes ready, require exact-head CI, including the existing 20-cell wheel
 matrix and aggregate gate; host qualification alone does not satisfy that gate.
 Merged-pin qualification receipts remain at `stage: interface` with
-`release_qualified: false`. The native boundary executes the six item/query/scan operations; batch and
-transaction operations remain staged for later issues. Python APIs, native
-interface/configuration schema 1 and all package versions remain unchanged.
+`release_qualified: false`. The native boundary executes all ten data operations.
+Python APIs, native interface/configuration schema 1 and all package versions
+remain unchanged.
 
 Service-error JSON projection uses the already-locked SDK tokenizer and a small
 Serde byte-string adapter, declared directly as `aws-smithy-json` 0.63.1 and

@@ -13,7 +13,8 @@ use crate::{
 
 pub(crate) fn input(operation: &str, parameters: &Bound<'_, PyAny>) -> PyResult<Input> {
     match operation {
-        "GetItem" | "PutItem" | "UpdateItem" | "DeleteItem" | "Query" | "Scan" => {
+        "GetItem" | "PutItem" | "UpdateItem" | "DeleteItem" | "Query" | "Scan" | "BatchGetItem"
+        | "BatchWriteItem" | "TransactGetItems" | "TransactWriteItems" => {
             Input::from_python(operation, parameters)
         }
         _ => Err(PyNotImplementedError::new_err(format!(
@@ -164,8 +165,40 @@ pub(crate) async fn execute(client: &Client, input: Input) -> PyResult<Py<PyAny>
                 .send()
                 .await
         }),
-        _ => Err(PyNotImplementedError::new_err(
-            "native operation is not implemented",
-        )),
+        Input::BatchGetItem(input) => run!("BatchGetItem", BatchGetItem, |sdk| async move {
+            sdk.batch_get_item()
+                .set_request_items(input.request_items)
+                .set_return_consumed_capacity(input.return_consumed_capacity)
+                .send()
+                .await
+        }),
+        Input::BatchWriteItem(input) => run!("BatchWriteItem", BatchWriteItem, |sdk| async move {
+            sdk.batch_write_item()
+                .set_request_items(input.request_items)
+                .set_return_consumed_capacity(input.return_consumed_capacity)
+                .set_return_item_collection_metrics(input.return_item_collection_metrics)
+                .send()
+                .await
+        }),
+        Input::TransactGetItems(input) => {
+            run!("TransactGetItems", TransactGetItems, |sdk| async move {
+                sdk.transact_get_items()
+                    .set_transact_items(input.transact_items)
+                    .set_return_consumed_capacity(input.return_consumed_capacity)
+                    .send()
+                    .await
+            })
+        }
+        Input::TransactWriteItems(input) => {
+            run!("TransactWriteItems", TransactWriteItems, |sdk| async move {
+                sdk.transact_write_items()
+                    .set_transact_items(input.transact_items)
+                    .set_return_consumed_capacity(input.return_consumed_capacity)
+                    .set_return_item_collection_metrics(input.return_item_collection_metrics)
+                    .set_client_request_token(input.client_request_token)
+                    .send()
+                    .await
+            })
+        }
     }
 }

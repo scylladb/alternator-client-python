@@ -3,9 +3,9 @@
 This is the executable scope for issues [#131](https://github.com/scylladb/alternator-client-python/issues/131)
 and [#132](https://github.com/scylladb/alternator-client-python/issues/132). The
 native backend is staged: shared fixtures check the Python clients, and the
-native wheel supplies configuration, lifecycle, typed conversion and error
-interfaces. Native operation execution and Python facades remain follow-up
-work. The independent `alternator-client-rust-backend` distribution will
+native wheel supplies configuration, lifecycle, typed conversion, error mapping
+and execution of all ten data operations. Python facades remain follow-up work.
+The independent `alternator-client-rust-backend` distribution will
 provide `_alternator_rust` wheels. The base package stays pure Python. Public
 `native` and `async-native` extras will require that distribution at the exact
 same Python release version; `async-native` also includes async Python
@@ -93,6 +93,11 @@ overwritten values remain in the original wire body. Native exception context
 also preserves the original wire body and headers for the facade.
 Header lookup is case-insensitive; retain server header values even when HTTP
 decompression changes the exposed body bytes.
+The native SDK does not generate Botocore's optional `MaxAttemptsReached`
+annotation. Botocore may add it even to a successful response when the current
+attempt reaches its configured limit. Native metadata retains the actual
+`RetryAttempts`, status, headers and request ID; body values cannot supply this
+SDK-specific annotation.
 Compare semantic responses and normalize only nondeterministic metadata, such
 as generated request IDs and Date. Do not remove empty or absent members during
 comparison.
@@ -120,6 +125,13 @@ need not duplicate Python HTTP implementation details:
 | TLS trust | Verified system and/or custom PEM CAs; fail construction if no usable roots |
 | Mutual TLS | PEM certificate chain and optional separate key; verification remains enabled |
 | Advanced TLS | Reject trust_all_certificates, disabled hostname checks, key logging and nondefault session-cache settings |
+
+Affinity retains the pinned Rust client's native node ordering. It uses a
+different deterministic generator from the Python backend, so the same key need
+not select the same coordinator across backends. Both retain stable per-key
+routing and batch-write coordinator voting, with node-order tie breaking and
+the remaining nodes available for retries. No Python routing callback runs on
+native data requests.
 
 `tests/contract/config_cases.py` provides valid Python configurations that native
 construction must reject with ConfigurationError before any data **or discovery**
