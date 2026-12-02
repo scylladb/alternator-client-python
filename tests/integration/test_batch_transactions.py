@@ -20,10 +20,13 @@ Start a local cluster with: make scylla-start
 """
 
 import uuid
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+from typing import Any
 
 import pytest
 
-from alternator import AlternatorClient, Config
+from alternator import Config
 from tests.integration import SCYLLA_HOST, SCYLLA_PORT, SKIP_INTEGRATION
 
 pytestmark = [
@@ -51,9 +54,14 @@ def table_name() -> str:
 class TestBatchWriteItem:
     """Test BatchWriteItem operations through the load-balanced client."""
 
-    def test_batch_write_multiple_items(self, config: Config, table_name: str) -> None:
+    def test_batch_write_multiple_items(
+        self,
+        config: Config,
+        table_name: str,
+        client_factory: Callable[[Config], AbstractContextManager[Any]],
+    ) -> None:
         """Test writing multiple items in a single batch."""
-        with AlternatorClient(config) as client:
+        with client_factory(config) as client:
             client.create_table(
                 TableName=table_name,
                 KeySchema=[{"AttributeName": "pk", "KeyType": "HASH"}],
@@ -88,9 +96,14 @@ class TestBatchWriteItem:
             finally:
                 client.delete_table(TableName=table_name)
 
-    def test_batch_write_with_deletes(self, config: Config, table_name: str) -> None:
+    def test_batch_write_with_deletes(
+        self,
+        config: Config,
+        table_name: str,
+        client_factory: Callable[[Config], AbstractContextManager[Any]],
+    ) -> None:
         """Test batch write mixing puts and deletes."""
-        with AlternatorClient(config) as client:
+        with client_factory(config) as client:
             client.create_table(
                 TableName=table_name,
                 KeySchema=[{"AttributeName": "pk", "KeyType": "HASH"}],
@@ -144,9 +157,14 @@ class TestBatchWriteItem:
 class TestBatchGetItem:
     """Test BatchGetItem operations through the load-balanced client."""
 
-    def test_batch_get_multiple_items(self, config: Config, table_name: str) -> None:
+    def test_batch_get_multiple_items(
+        self,
+        config: Config,
+        table_name: str,
+        client_factory: Callable[[Config], AbstractContextManager[Any]],
+    ) -> None:
         """Test getting multiple items in a single batch."""
-        with AlternatorClient(config) as client:
+        with client_factory(config) as client:
             client.create_table(
                 TableName=table_name,
                 KeySchema=[{"AttributeName": "pk", "KeyType": "HASH"}],
@@ -183,9 +201,14 @@ class TestBatchGetItem:
             finally:
                 client.delete_table(TableName=table_name)
 
-    def test_batch_get_nonexistent_keys(self, config: Config, table_name: str) -> None:
+    def test_batch_get_nonexistent_keys(
+        self,
+        config: Config,
+        table_name: str,
+        client_factory: Callable[[Config], AbstractContextManager[Any]],
+    ) -> None:
         """Test batch get with keys that don't exist."""
-        with AlternatorClient(config) as client:
+        with client_factory(config) as client:
             client.create_table(
                 TableName=table_name,
                 KeySchema=[{"AttributeName": "pk", "KeyType": "HASH"}],

@@ -5,7 +5,7 @@ and [#132](https://github.com/scylladb/alternator-client-python/issues/132). The
 native backend is staged: shared fixtures check the Python clients, and the
 native wheel supplies configuration, lifecycle, typed conversion, error mapping
 and execution of all ten data operations. Private sync and async Python facades
-are available; complete integration and wheel qualification remain staged.
+are available; Linux integration coverage is described in [native-integration.md](native-integration.md); final wheel-matrix qualification remains staged.
 The independent `alternator-client-rust-backend` distribution will
 provide `_alternator_rust` wheels. The base package stays pure Python. Public
 `native` and `async-native` extras will require that distribution at the exact
@@ -55,9 +55,11 @@ unknown arguments, missing required arguments and wrong argument types raise
 Native typed SDKs may reject malformed AttributeValue unions earlier than the
 Python backend or service. Exact validation text, validation timing for malformed
 values, JSON bytes/key ordering, retry timing and SDK-added headers are not
-compatibility promises. Service-side expression/transaction semantics still
-need the three-node Scylla integration suite: this fake peer supplies responses,
-not a DynamoDB interpreter.
+compatibility promises. Service-side expressions are checked on three-node Scylla. Scylla 2026.2 rejects
+both transaction APIs; the accepted internal qualification uses real DynamoDB
+Local transaction successes plus explicit Scylla rejection parity. See
+[native-integration.md](native-integration.md) for the pinned target and commands.
+The fake peer supplies responses, not a DynamoDB interpreter.
 
 ## Values, responses and errors
 
@@ -116,7 +118,7 @@ need not duplicate Python HTTP implementation details:
 | Key affinity | NONE/RMW/ANY_WRITE and frozen explicit key map; native DescribeTable discovery and native retry policy; nondefault custom backoff rejected |
 | Auth and region | Disabled or static credentials, including session token; no implicit provider chain; signing region defaults to us-east-1 |
 | Compression | NONE/GZIP request body, threshold and gzip level; gzip/deflate response negotiation/decompression |
-| Header policy | Optimization bool accepted; custom whitelist/callback rejected |
+| Header policy | Optimization bool accepted with native fixed policy; explicitly configured User-Agent is retained (Python optimized default omits it); custom whitelist/callback rejected |
 | User agent | Static string/None or existing construction-time callback resolved once, frozen for native and Python delegate |
 | Retries | STANDARD only; max_attempts includes the initial request; legacy/adaptive rejected |
 | Timeouts | Connect timeout, bounded native request deadline from read_seconds, discovery request deadline; no exact socket-read equivalence |
@@ -188,7 +190,10 @@ scripted. It never installs topology system-table Scan handlers.
 `set_partition_key` still serves HASH-key DescribeTable metadata. GET scripts can
 supply malformed bodies, empty lists, HTTP errors, disconnects or held discovery
 I/O to exercise configured fallback chains and cancellation. Existing Python
-discovery exhaustion behavior remains unchanged. Native lifecycle tests require
+discovery exhaustion behavior remains unchanged. Native exhaustion retains the
+previous snapshot or initial seeds. A valid empty list advances explicit scope
+fallbacks; HTTP errors retain the snapshot and do not broaden scope. These
+differences are asserted by the native integration/failure suites. Native lifecycle tests require
 an explicitly rebuilt wheel containing the corrected upstream discovery; old
 system-table wheels do not provide current acceptance evidence.
 

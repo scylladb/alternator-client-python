@@ -22,6 +22,9 @@ Start a local cluster with: make scylla-start
 """
 
 import uuid
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+from typing import Any
 
 import pytest
 
@@ -88,14 +91,18 @@ def _make_any_write_config(table_name: str) -> Config:
 class TestGetOperationAffinity:
     """Test GET operations with affinity (no affinity optimization for reads)."""
 
-    def test_get_item_no_affinity(self, table_name: str) -> None:
+    def test_get_item_no_affinity(
+        self,
+        table_name: str,
+        client_factory: Callable[[Config], AbstractContextManager[Any]],
+    ) -> None:
         """GET operations should work correctly regardless of affinity mode.
 
         GetItem is a read operation — in RMW mode it does NOT use affinity,
         in ANY_WRITE mode it also does NOT use affinity. It should still work.
         """
         config = _make_rmw_config(table_name)
-        with AlternatorClient(config) as client:
+        with client_factory(config) as client:
             _create_table(client, table_name)
             try:
                 client.put_item(
@@ -113,10 +120,14 @@ class TestGetOperationAffinity:
             finally:
                 client.delete_table(TableName=table_name)
 
-    def test_get_item_with_any_write_mode(self, table_name: str) -> None:
+    def test_get_item_with_any_write_mode(
+        self,
+        table_name: str,
+        client_factory: Callable[[Config], AbstractContextManager[Any]],
+    ) -> None:
         """GET operations with ANY_WRITE mode should use round-robin (no affinity)."""
         config = _make_any_write_config(table_name)
-        with AlternatorClient(config) as client:
+        with client_factory(config) as client:
             _create_table(client, table_name)
             try:
                 client.put_item(
@@ -137,10 +148,14 @@ class TestGetOperationAffinity:
 class TestUpdateOperationAffinity:
     """Test UPDATE operations with RMW and ANY_WRITE affinity."""
 
-    def test_update_with_rmw_condition(self, table_name: str) -> None:
+    def test_update_with_rmw_condition(
+        self,
+        table_name: str,
+        client_factory: Callable[[Config], AbstractContextManager[Any]],
+    ) -> None:
         """UpdateItem with ConditionExpression is RMW — should use affinity."""
         config = _make_rmw_config(table_name)
-        with AlternatorClient(config) as client:
+        with client_factory(config) as client:
             _create_table(client, table_name)
             try:
                 client.put_item(
@@ -166,10 +181,14 @@ class TestUpdateOperationAffinity:
             finally:
                 client.delete_table(TableName=table_name)
 
-    def test_update_with_any_write(self, table_name: str) -> None:
+    def test_update_with_any_write(
+        self,
+        table_name: str,
+        client_factory: Callable[[Config], AbstractContextManager[Any]],
+    ) -> None:
         """UpdateItem with ANY_WRITE mode routes all updates via affinity."""
         config = _make_any_write_config(table_name)
-        with AlternatorClient(config) as client:
+        with client_factory(config) as client:
             _create_table(client, table_name)
             try:
                 client.put_item(
@@ -195,10 +214,14 @@ class TestUpdateOperationAffinity:
             finally:
                 client.delete_table(TableName=table_name)
 
-    def test_update_with_return_values_rmw(self, table_name: str) -> None:
+    def test_update_with_return_values_rmw(
+        self,
+        table_name: str,
+        client_factory: Callable[[Config], AbstractContextManager[Any]],
+    ) -> None:
         """UpdateItem with ReturnValues (non-NONE) is RMW — uses affinity in RMW mode."""
         config = _make_rmw_config(table_name)
-        with AlternatorClient(config) as client:
+        with client_factory(config) as client:
             _create_table(client, table_name)
             try:
                 client.put_item(
@@ -223,10 +246,14 @@ class TestUpdateOperationAffinity:
 class TestDeleteOperationAffinity:
     """Test DELETE operations with RMW and ANY_WRITE affinity."""
 
-    def test_delete_with_rmw_condition(self, table_name: str) -> None:
+    def test_delete_with_rmw_condition(
+        self,
+        table_name: str,
+        client_factory: Callable[[Config], AbstractContextManager[Any]],
+    ) -> None:
         """DeleteItem with ConditionExpression is RMW — should use affinity."""
         config = _make_rmw_config(table_name)
-        with AlternatorClient(config) as client:
+        with client_factory(config) as client:
             _create_table(client, table_name)
             try:
                 client.put_item(
@@ -249,10 +276,14 @@ class TestDeleteOperationAffinity:
             finally:
                 client.delete_table(TableName=table_name)
 
-    def test_delete_with_any_write(self, table_name: str) -> None:
+    def test_delete_with_any_write(
+        self,
+        table_name: str,
+        client_factory: Callable[[Config], AbstractContextManager[Any]],
+    ) -> None:
         """DeleteItem with ANY_WRITE routes all deletes via affinity."""
         config = _make_any_write_config(table_name)
-        with AlternatorClient(config) as client:
+        with client_factory(config) as client:
             _create_table(client, table_name)
             try:
                 for i in range(5):
@@ -282,10 +313,14 @@ class TestDeleteOperationAffinity:
 class TestInsertPutItemAffinity:
     """Test INSERT (PutItem) operations with RMW and ANY_WRITE affinity."""
 
-    def test_put_with_rmw_condition(self, table_name: str) -> None:
+    def test_put_with_rmw_condition(
+        self,
+        table_name: str,
+        client_factory: Callable[[Config], AbstractContextManager[Any]],
+    ) -> None:
         """PutItem with ConditionExpression is RMW — should use affinity."""
         config = _make_rmw_config(table_name)
-        with AlternatorClient(config) as client:
+        with client_factory(config) as client:
             _create_table(client, table_name)
             try:
                 # Conditional put (insert if not exists) — this is RMW
@@ -311,10 +346,14 @@ class TestInsertPutItemAffinity:
             finally:
                 client.delete_table(TableName=table_name)
 
-    def test_put_with_any_write(self, table_name: str) -> None:
+    def test_put_with_any_write(
+        self,
+        table_name: str,
+        client_factory: Callable[[Config], AbstractContextManager[Any]],
+    ) -> None:
         """PutItem with ANY_WRITE routes all puts via affinity."""
         config = _make_any_write_config(table_name)
-        with AlternatorClient(config) as client:
+        with client_factory(config) as client:
             _create_table(client, table_name)
             try:
                 # Multiple puts with different keys — each routed via affinity
@@ -337,10 +376,14 @@ class TestInsertPutItemAffinity:
 class TestBatchGetAffinity:
     """Test BATCH-GET operations with affinity."""
 
-    def test_batch_get_works_with_affinity(self, table_name: str) -> None:
+    def test_batch_get_works_with_affinity(
+        self,
+        table_name: str,
+        client_factory: Callable[[Config], AbstractContextManager[Any]],
+    ) -> None:
         """BatchGetItem should work correctly with affinity enabled."""
         config = _make_any_write_config(table_name)
-        with AlternatorClient(config) as client:
+        with client_factory(config) as client:
             _create_table(client, table_name)
             try:
                 # Write items
@@ -364,10 +407,14 @@ class TestBatchGetAffinity:
             finally:
                 client.delete_table(TableName=table_name)
 
-    def test_batch_get_with_rmw_mode(self, table_name: str) -> None:
+    def test_batch_get_with_rmw_mode(
+        self,
+        table_name: str,
+        client_factory: Callable[[Config], AbstractContextManager[Any]],
+    ) -> None:
         """BatchGetItem with RMW mode (reads don't trigger affinity)."""
         config = _make_rmw_config(table_name)
-        with AlternatorClient(config) as client:
+        with client_factory(config) as client:
             _create_table(client, table_name)
             try:
                 for i in range(3):
@@ -390,10 +437,14 @@ class TestBatchGetAffinity:
 class TestBatchWriteAffinity:
     """Test BATCH-WRITE operations with affinity."""
 
-    def test_batch_write_with_any_write(self, table_name: str) -> None:
+    def test_batch_write_with_any_write(
+        self,
+        table_name: str,
+        client_factory: Callable[[Config], AbstractContextManager[Any]],
+    ) -> None:
         """BatchWriteItem with ANY_WRITE mode routes via affinity."""
         config = _make_any_write_config(table_name)
-        with AlternatorClient(config) as client:
+        with client_factory(config) as client:
             _create_table(client, table_name)
             try:
                 items = [
@@ -419,10 +470,14 @@ class TestBatchWriteAffinity:
             finally:
                 client.delete_table(TableName=table_name)
 
-    def test_batch_write_with_rmw_mode(self, table_name: str) -> None:
+    def test_batch_write_with_rmw_mode(
+        self,
+        table_name: str,
+        client_factory: Callable[[Config], AbstractContextManager[Any]],
+    ) -> None:
         """BatchWriteItem with RMW mode (batch writes are not RMW)."""
         config = _make_rmw_config(table_name)
-        with AlternatorClient(config) as client:
+        with client_factory(config) as client:
             _create_table(client, table_name)
             try:
                 items = [
@@ -447,10 +502,14 @@ class TestBatchWriteAffinity:
             finally:
                 client.delete_table(TableName=table_name)
 
-    def test_batch_write_mixed_operations(self, table_name: str) -> None:
+    def test_batch_write_mixed_operations(
+        self,
+        table_name: str,
+        client_factory: Callable[[Config], AbstractContextManager[Any]],
+    ) -> None:
         """BatchWriteItem with mixed puts and deletes using affinity."""
         config = _make_any_write_config(table_name)
-        with AlternatorClient(config) as client:
+        with client_factory(config) as client:
             _create_table(client, table_name)
             try:
                 # Pre-populate items to delete

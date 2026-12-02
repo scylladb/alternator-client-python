@@ -20,6 +20,9 @@ Start a local cluster with: make scylla-start
 """
 
 import uuid
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+from typing import Any
 
 import pytest
 
@@ -74,9 +77,14 @@ def _create_composite_table(client: AlternatorClient, table_name: str) -> None:
 class TestCompositeKeyBasicOperations:
     """Test basic CRUD with composite (HASH + RANGE) keys."""
 
-    def test_put_and_get_item(self, config: Config, table_name: str) -> None:
+    def test_put_and_get_item(
+        self,
+        config: Config,
+        table_name: str,
+        client_factory: Callable[[Config], AbstractContextManager[Any]],
+    ) -> None:
         """Test put and get with composite key."""
-        with AlternatorClient(config) as client:
+        with client_factory(config) as client:
             _create_composite_table(client, table_name)
             try:
                 client.put_item(
@@ -104,10 +112,13 @@ class TestCompositeKeyBasicOperations:
                 client.delete_table(TableName=table_name)
 
     def test_multiple_range_keys_same_partition(
-        self, config: Config, table_name: str
+        self,
+        config: Config,
+        table_name: str,
+        client_factory: Callable[[Config], AbstractContextManager[Any]],
     ) -> None:
         """Test multiple items with same HASH key but different RANGE keys."""
-        with AlternatorClient(config) as client:
+        with client_factory(config) as client:
             _create_composite_table(client, table_name)
             try:
                 for i in range(5):
@@ -133,9 +144,14 @@ class TestCompositeKeyBasicOperations:
             finally:
                 client.delete_table(TableName=table_name)
 
-    def test_update_item_composite_key(self, config: Config, table_name: str) -> None:
+    def test_update_item_composite_key(
+        self,
+        config: Config,
+        table_name: str,
+        client_factory: Callable[[Config], AbstractContextManager[Any]],
+    ) -> None:
         """Test updating an item with composite key."""
-        with AlternatorClient(config) as client:
+        with client_factory(config) as client:
             _create_composite_table(client, table_name)
             try:
                 client.put_item(
@@ -169,9 +185,14 @@ class TestCompositeKeyBasicOperations:
             finally:
                 client.delete_table(TableName=table_name)
 
-    def test_delete_item_composite_key(self, config: Config, table_name: str) -> None:
+    def test_delete_item_composite_key(
+        self,
+        config: Config,
+        table_name: str,
+        client_factory: Callable[[Config], AbstractContextManager[Any]],
+    ) -> None:
         """Test deleting an item with composite key."""
-        with AlternatorClient(config) as client:
+        with client_factory(config) as client:
             _create_composite_table(client, table_name)
             try:
                 client.put_item(
@@ -206,9 +227,14 @@ class TestCompositeKeyBasicOperations:
 class TestCompositeKeyQuery:
     """Test query operations with composite keys."""
 
-    def test_query_by_partition_key(self, config: Config, table_name: str) -> None:
+    def test_query_by_partition_key(
+        self,
+        config: Config,
+        table_name: str,
+        client_factory: Callable[[Config], AbstractContextManager[Any]],
+    ) -> None:
         """Test querying all range keys for a given partition key."""
-        with AlternatorClient(config) as client:
+        with client_factory(config) as client:
             _create_composite_table(client, table_name)
             try:
                 # Insert items for two different partition keys
@@ -237,10 +263,13 @@ class TestCompositeKeyQuery:
                 client.delete_table(TableName=table_name)
 
     def test_query_with_range_key_condition(
-        self, config: Config, table_name: str
+        self,
+        config: Config,
+        table_name: str,
+        client_factory: Callable[[Config], AbstractContextManager[Any]],
     ) -> None:
         """Test querying with both partition and range key conditions."""
-        with AlternatorClient(config) as client:
+        with client_factory(config) as client:
             _create_composite_table(client, table_name)
             try:
                 for i in range(5):
@@ -277,7 +306,11 @@ class TestCompositeKeyAffinity:
     ignoring the RANGE key.
     """
 
-    def test_affinity_uses_hash_key_only(self, table_name: str) -> None:
+    def test_affinity_uses_hash_key_only(
+        self,
+        table_name: str,
+        client_factory: Callable[[Config], AbstractContextManager[Any]],
+    ) -> None:
         """Test that affinity routing works with composite keys."""
         config = (
             AlternatorConfigBuilder()
@@ -290,7 +323,7 @@ class TestCompositeKeyAffinity:
             .build()
         )
 
-        with AlternatorClient(config) as client:
+        with client_factory(config) as client:
             _create_composite_table(client, table_name)
             try:
                 # Write multiple items with same HASH key, different RANGE keys
@@ -317,7 +350,11 @@ class TestCompositeKeyAffinity:
             finally:
                 client.delete_table(TableName=table_name)
 
-    def test_affinity_auto_discover_pk(self, table_name: str) -> None:
+    def test_affinity_auto_discover_pk(
+        self,
+        table_name: str,
+        client_factory: Callable[[Config], AbstractContextManager[Any]],
+    ) -> None:
         """Test auto-discovery of partition key for composite key table."""
         config = (
             AlternatorConfigBuilder()
@@ -327,7 +364,7 @@ class TestCompositeKeyAffinity:
             .build()
         )
 
-        with AlternatorClient(config) as client:
+        with client_factory(config) as client:
             _create_composite_table(client, table_name)
             try:
                 # Should auto-discover that "pk" is the HASH key

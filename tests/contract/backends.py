@@ -57,7 +57,7 @@ class BackendFactory:
 
     @asynccontextmanager
     async def client(
-        self, config: Config, *, auth: Auth | None = None
+        self, config: Config, *, auth: Auth | None = None, verify: str | None = None
     ) -> AsyncIterator[BackendClient]:
         asynchronous = self.name.endswith("async")
         if self.name.startswith("python-"):
@@ -78,10 +78,15 @@ class BackendFactory:
             close = module.close_client
         else:
             raise ValueError(f"unknown contract backend {self.name}")
+        options: dict[str, Any] = {"auth": auth}
+        if verify is not None:
+            if self.name.startswith("rust-"):
+                raise ValueError("native TLS must come from Config, not SDK kwargs")
+            options["verify"] = verify
         raw = (
-            await create(config, auth=auth)
+            await create(config, **options)
             if asynchronous
-            else await asyncio.to_thread(create, config, auth=auth)
+            else await asyncio.to_thread(create, config, **options)
         )
         try:
             yield BackendClient(raw, asynchronous)
