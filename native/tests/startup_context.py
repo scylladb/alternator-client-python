@@ -15,6 +15,7 @@ import argparse
 import hashlib
 import importlib
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -95,11 +96,28 @@ def wheel_extension(wheel: Path) -> tuple[str, str]:
         return member, hashlib.sha256(archive.read(member)).hexdigest()
 
 
+def pinned_compiler(native: Path, rustc: str) -> None:
+    """Check actual compiler output, including environment override mistakes."""
+    channel = re.search(
+        r'^channel = "([^"]+)"$',
+        (native / "rust-toolchain.toml").read_text(),
+        re.MULTILINE,
+    )
+    require(channel is not None, "missing Rust toolchain pin")
+    require(
+        rustc.startswith(f"rustc {channel[1]} ")
+        and f"\nrelease: {channel[1]}\n" in rustc,
+        "actual Rust compiler differs from pinned toolchain",
+    )
+
+
 def build(args: argparse.Namespace) -> None:
     require(sys.platform == "linux", "Linux build required")
     native = args.native.resolve()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
+    rustc = subprocess.check_output(["rustc", "-vV"], cwd=native, text=True)
+    pinned_compiler(native, rustc)
     before = source_files(native)
     target = Path(tempfile.mkdtemp(prefix="normal-startup-build-", dir=output))
     wheels = target / "wheels"
@@ -121,7 +139,12 @@ def build(args: argparse.Namespace) -> None:
     # all-feature compilation may precede fingerprint capture in this directory.
     with (target / "build.log").open("w") as log:
         subprocess.run(
-            command, check=True, stdout=log, stderr=subprocess.STDOUT, timeout=900
+            command,
+            cwd=native,
+            check=True,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            timeout=900,
         )
     require(source_files(native) == before, "source changed during normal wheel build")
     built = list(wheels.glob("*.whl"))
@@ -159,6 +182,7 @@ def build(args: argparse.Namespace) -> None:
                 "--features",
                 "extension",
             ],
+            cwd=native,
             text=True,
         )
     )
@@ -200,7 +224,7 @@ def build(args: argparse.Namespace) -> None:
         "upstream_source": upstream_source,
         "build_command": command,
         "build_target": str(target),
-        "rustc": subprocess.check_output(["rustc", "-vV"], text=True),
+        "rustc": rustc,
     }
     context_path = output / "startup-context.json"
     context_path.write_text(json.dumps(context, indent=2) + "\n")
@@ -220,6 +244,7 @@ def build(args: argparse.Namespace) -> None:
 
 def verify(args: argparse.Namespace) -> None:
     context = json.loads(args.context.read_text())
+    pinned_compiler(args.native.resolve(), context.get("rustc", ""))
     require(
         context.get("schema") == 1
         and context.get("kind") == "normal-linux-wheel-startup",

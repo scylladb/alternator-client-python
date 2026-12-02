@@ -18,6 +18,7 @@ from unittest.mock import patch
 from xml.etree import ElementTree
 
 import ci
+from targets import DYNAMODB, SCYLLA
 from test_provenance import provenance_fixture, source_fixture
 
 COMMIT = "a" * 40
@@ -41,6 +42,7 @@ def core_evidence(directory: Path, source: Path) -> None:
             {
                 "schema": 1,
                 "kind": "normal-linux-wheel-startup",
+                "rustc": "rustc 1.94.1 (fixture)\nrelease: 1.94.1\n",
                 "wheel_sha256": ci.digest(artifact),
                 "source_files": {
                     name: ci.digest(source / "native" / name)
@@ -76,7 +78,7 @@ def core_evidence(directory: Path, source: Path) -> None:
     reports = {suite: ci.pytest_report(path, suite) for suite in ci.CORE_SUITES}
     receipt = {
         "schema": 1,
-        "stage": "interface",
+        "stage": "internal-native",
         "commit": COMMIT,
         "run_id": RUN_ID,
         "wheel": {"filename": artifact.name, "sha256": ci.digest(artifact)},
@@ -114,6 +116,49 @@ def wheel(
     return path
 
 
+def integration_evidence(path: Path, build: dict, base_hash: str) -> None:
+    root = ElementTree.Element("testsuites")
+    suite = ElementTree.SubElement(root, "testsuite")
+    for module, count in ci.INTEGRATION_MODULES.items():
+        for index in range(count):
+            backend = ("python-sync", "python-async", "rust-sync", "rust-async")[
+                index % 4
+            ]
+            ElementTree.SubElement(
+                suite,
+                "testcase",
+                classname=f"tests.integration.{module}.TestCases",
+                name=f"test_{index}[{backend}]",
+            )
+    report = path / "integration.xml"
+    ElementTree.ElementTree(root).write(report)
+    targets = {
+        "scylla": {
+            "image": SCYLLA,
+            "image_id": "sha256:" + "a" * 64,
+            "version": "2026.2.0-fixture",
+        },
+        "dynamodb_local": {
+            "image": DYNAMODB,
+            "image_id": "sha256:" + "b" * 64,
+            "version": "3.3.2",
+        },
+    }
+    (path / "targets.json").write_bytes(ci.canonical(targets))
+    (path / "integration.json").write_bytes(
+        ci.canonical(
+            {
+                "schema": 1,
+                "stage": "internal-native",
+                "build": build,
+                "base_sha256": base_hash,
+                "tests": ci.integration_report(report),
+                "targets": targets,
+            }
+        )
+    )
+
+
 def cell(directory: Path, python: str, platform: str, source: Path) -> Path:
     path = directory / f"custom-cell-{python}-{platform}"
     path.mkdir()
@@ -126,7 +171,7 @@ def cell(directory: Path, python: str, platform: str, source: Path) -> Path:
     }
     install = {
         "schema": 1,
-        "stage": "interface",
+        "stage": "internal-native",
         "slot": f"cp{python.replace('.', '')}/{platform}",
         **build,
         "version": VERSION,
@@ -139,6 +184,8 @@ def cell(directory: Path, python: str, platform: str, source: Path) -> Path:
         ci.canonical(provenance_fixture(source, install, build))
     )
     (path / "SHA256SUMS").write_text(f"{ci.digest(artifact)}  {artifact.name}\n")
+    if python == "3.11" and platform == "manylinux_2_28_x86_64":
+        integration_evidence(path, build, install["base_sha256"])
     return path
 
 
@@ -158,6 +205,7 @@ class EvidenceTests(unittest.TestCase):
         self.base = self.source / "base"
         self.base.mkdir()
         (self.base / "base.whl").write_bytes(b"base fixture")
+        ci.seal_build(self.base, COMMIT, RUN_ID)
         self.cells = [
             cell(self.directory, python, platform, self.source)
             for python in ci.PYTHONS
@@ -184,9 +232,9 @@ class EvidenceTests(unittest.TestCase):
         self.assertFalse(result["release_qualified"])
         self.assertTrue(
             all(
-                "native_request" not in item
+                item["native_request"] is True
                 and "extras" not in item
-                and "cleanup" not in item
+                and item["cleanup"] is True
                 for item in result["installs"]
             )
         )
@@ -271,13 +319,17 @@ class EvidenceTests(unittest.TestCase):
 
     def test_changed_retained_base_wheel_fails_even_when_receipts_agree(self) -> None:
         (self.base / "base.whl").write_bytes(b"substituted base wheel")
-        with self.assertRaisesRegex(ValueError, "different base"):
+        with self.assertRaisesRegex(
+            ValueError, "different base|binding|digest mismatch"
+        ):
             self.aggregate()
 
     def test_inconsistent_base_wheel_fails(self) -> None:
         self.edit("install.json", base_sha256="c" * 64)
         self.edit("provenance.json", base_sha256="c" * 64)
-        with self.assertRaisesRegex(ValueError, "different base"):
+        with self.assertRaisesRegex(
+            ValueError, "different base|binding|digest mismatch"
+        ):
             self.aggregate()
 
     def test_review_reproduction_cannot_complete(self) -> None:
@@ -307,6 +359,50 @@ class EvidenceTests(unittest.TestCase):
         self.edit("provenance.json", build={})
         with self.assertRaisesRegex(ValueError, "provenance digest"):
             self.aggregate()
+
+    def test_interface_only_or_failed_native_request_is_rejected(self) -> None:
+        self.edit("install.json", stage="interface")
+        with self.assertRaisesRegex(ValueError, "wrong-stage"):
+            self.aggregate()
+
+    def test_integration_cannot_be_missing_skipped_or_wrong_digest(self) -> None:
+        path = next(cell for cell in self.cells if (cell / "integration.json").exists())
+        receipt_path = path / "integration.json"
+        original = receipt_path.read_bytes()
+        receipt = json.loads(original)
+        receipt["build"]["sha256"] = "0" * 64
+        receipt_path.write_bytes(ci.canonical(receipt))
+        with self.assertRaisesRegex(ValueError, "binding"):
+            self.aggregate()
+        receipt_path.write_bytes(original)
+        report = path / "integration.xml"
+        tree = ElementTree.parse(report)
+        ElementTree.SubElement(next(tree.getroot().iter("testcase")), "skipped")
+        tree.write(report)
+        with self.assertRaisesRegex(ValueError, "Skipped"):
+            self.aggregate()
+        report.unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.aggregate()
+
+    def test_integration_requires_all_modules_and_four_backends(self) -> None:
+        path = (
+            next(cell for cell in self.cells if (cell / "integration.json").exists())
+            / "integration.xml"
+        )
+        original = path.read_bytes()
+        for module in ci.INTEGRATION_MODULES:
+            tree = ElementTree.fromstring(original)
+            for parent in tree.iter("testsuite"):
+                for case in list(parent):
+                    if module in case.attrib["classname"].split("."):
+                        parent.remove(case)
+            ElementTree.ElementTree(tree).write(path)
+            with self.assertRaisesRegex(ValueError, "profile"):
+                ci.integration_report(path)
+        path.write_bytes(original.replace(b"rust-async", b"omitted-async"))
+        with self.assertRaisesRegex(ValueError, "backend"):
+            ci.integration_report(path)
 
 
 class RecordTests(unittest.TestCase):
@@ -350,6 +446,8 @@ class RecordTests(unittest.TestCase):
                 build_info=info,
                 output=output,
             )
+            ci.seal_build(wheels, COMMIT, RUN_ID)
+            ci.seal_build(base, COMMIT, RUN_ID)
             expected = ci.digest(artifact), ci.digest(base_wheel)
 
             def smoke(*args: object) -> dict:

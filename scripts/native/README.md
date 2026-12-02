@@ -103,18 +103,37 @@ exactly one receipt for every supported cell. It rechecks original wheel bytes,
 filename/metadata tags, checksums, source, run, versions, provenance and identical
 base wheel hashes. Missing, duplicate,
 failed, skipped, cancelled or inconsistent cells fail. The `native-complete`
-artifact contains the full build/install inventory and `release_qualified: false`.
+artifact contains the full build/install inventory and `stage: internal-native`, with `release_qualified: false`.
 
-P3 receipts explicitly have `stage: interface`. They omit `native_request`,
-per-client `cleanup`, and `extras`; they cannot pass P11's release evidence gate.
-P10 extends the install seam with both `native` and `async-native` in separate
-fresh environments, actual native requests and complete per-client cleanup once
-the facades exist. It must preserve exact wheel hashes, source/run identity,
-isolation and matrix completeness, and emit the final P11 installation schema.
-No data operation is stubbed or treated as successful by this smoke. Trusted
-release consumers must authenticate GitHub attestations for original wheel and
-receipt hashes, workflow/repository/run identity and successful conclusions;
-these JSON receipts alone are not cryptographic proof of provenance.
+Internal qualification receipts have `stage: internal-native`. Every cell executes
+sync and async native PutItem/GetItem requests against a loopback HTTP peer with
+Python SDK validation, serialization and request entry points disabled. Binary
+values must survive the round trip, repeated close must succeed, closed clients
+must reject requests, lazy Python delegates must remain absent and native driver
+counts must reach zero. The peer supplies deterministic response bytes; it is a
+package/transport smoke, not proof of service semantics.
+
+The CPython 3.11 Linux matrix cell additionally starts the pinned three-node
+Scylla 2026.2.0 cluster and DynamoDB Local 3.3.2 from Compose. It records running
+image digests and reported versions, then tests the **same retained matrix wheel**
+and base wheel in another fresh environment outside the checkout, without Rust
+on PATH. The complete #138 profile includes all 108 original cases, 26 native
+repetitions and 60 four-factory real-service cases (194 total). Every required
+module and all four parity/transaction backends must be present; any skip,
+failure, error, duplicate case, missing module/backend or digest mismatch blocks
+aggregation. `integration.json`, `integration.xml` and `targets.json` are retained
+in that cell and covered by the trusted attestation. Scylla's unsupported
+transaction responses remain explicit; successful transactions are tested on
+DynamoDB Local, as described in [native-integration.md](../../docs/native-integration.md).
+
+This internal stage remains `release_qualified: false`: it supplies the internal
+milestone's native request, cleanup and integration evidence, without adding
+public extras or authorizing native package publication. Interface-only receipts
+are rejected. No native job publishes packages, and the public release inventory
+must continue to exclude native artifacts until separately authorized. Trusted
+future consumers must authenticate original wheel and receipt attestations,
+including repository/workflow/source/run identity and successful conclusions;
+JSON receipts alone are not cryptographic proof of provenance.
 
 ## Provenance validation contract
 
@@ -125,7 +144,7 @@ The source/build/install commands still support Python 3.10+. Validation does
 not compile code, run Cargo, import installed packages or fetch dependencies.
 
 `validate_provenance()` requires exactly the version-2 fields emitted by
-`record()`. Schema, interface stage, build receipt, slot and version must match
+`record()`. Schema, internal-native stage, build receipt, slot and version must match
 the installation and pinned source; target/runner must match that cell. Compiler
 release/host and maturin must match source pins. The lock and project hashes
 must match exact source-derived bytes: LF on Linux/macOS, or LF/checkout-CRLF on
@@ -147,7 +166,9 @@ dependencies satisfying the source's numeric `>=` bounds. Empty, duplicate or
 contradictory evidence fails. This captures additional installed dependency
 versions without pretending those versions are locked by the native Cargo lock.
 
-The `record` command hashes native and base wheels before installing them and
+The `seal-build` command records each original native/base wheel digest immediately
+after its build. `record`, core/integration qualification and aggregation verify
+those build receipts at every handoff. The `record` command also hashes both wheels before installing them and
 rejects changes during testing. Aggregation additionally requires `--base DIRECTORY`
 and hashes the retained base wheel, rather than merely comparing receipts with
 each other. It rehashes every retained native wheel and binds the successful
@@ -168,8 +189,8 @@ a build commit different from the workflow's commit; authenticate both rather
 than treating one as the other. Never rebuild or repackage the tested wheel for
 publication. A changed wheel requires fresh testing and signing. A build signature
 alone is not test evidence: require the signed successful summary and original
-core/install evidence. This interface stage remains `release_qualified: false`
-until the later native-request, extras and integration requirements are met.
+core/install evidence. The internal stage remains `release_qualified: false`; public installation extras
+and native publication are separate follow-ups.
 
 Run credential-free utility checks with:
 
@@ -193,6 +214,32 @@ that exact context/wheel to the installed native tests, keeps all native cases
 proof now retains `startup-context.json`, its SHA256 in `core.json`, and verifies
 its source-file/wheel binding during aggregation. Context is covered by the
 existing `core-evidence/*` artifact/attestation boundary. All 20 matrix cells,
-Rust-free install checks, source/run identity and final aggregate remain required.
+Rust-free request/cleanup checks, source/run identity and final aggregate remain required.
 See `native/tests/STARTUP.md` for the independent signal ownership boundary,
 negative controls, controlled manifest-anchor update and qualification limits.
+
+
+## Retention and local qualification
+
+Every native workflow artifact has an explicit 90-day retention period. Preserve
+original artifacts and verification material before that window closes. If an
+artifact expires or is lost, rebuild, retest and sign a new artifact; a filename
+or matching package version cannot recover the original tested build. The
+qualification-only core wheel stays in the core artifact and is never part of
+the 20-wheel matrix inventory. Native sdists are not built by this workflow.
+
+`startup_context.py build` selects the toolchain from `native/` independently of
+the caller's working directory. It checks actual `rustc -vV` against the committed
+pin before building, and context verification and core aggregation check that
+compiler again. A host default or environment override selecting another compiler
+cannot establish pinned startup qualification. Existing receipts from another
+compiler remain historical functional evidence; they are never rewritten.
+
+For local qualification, build/seal the base wheel and normal native wheel, then
+run `core-checks` with the original startup context. Use `integration-checks` with
+`--targets` pointing to `targets.py` output and all six target environment values
+shown in the integration guide. Local host-tagged wheels can exercise the same
+smoke/integration helpers, but do not establish the manylinux floor or replace the
+20 actual Actions cells. Only a complete source-bound aggregate from those cells
+can establish matrix completeness; PR artifacts remain unsigned under the
+existing trusted-push policy.

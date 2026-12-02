@@ -67,7 +67,7 @@ def provenance_fixture(root: Path, install: dict, build: dict) -> dict:
     repository = os.environ.get("GITHUB_REPOSITORY", "example/client")
     return {
         "schema": 2,
-        "stage": "interface",
+        "stage": "internal-native",
         "build": build,
         "slot": install["slot"],
         "target": target,

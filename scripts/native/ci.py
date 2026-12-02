@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 # Copyright ScyllaDB, Inc.
 # SPDX-License-Identifier: Apache-2.0
-"""Build evidence and isolated interface-wheel qualification.
+"""Build evidence and isolated internal native-wheel qualification.
 
-This stage intentionally cannot satisfy coordinated release installation evidence:
-native requests, both extras and per-client cleanup belong to P10 qualification.
+Public extras and package publication remain outside this milestone.
 Build/install commands support Python 3.10+; source-TOML aggregation uses 3.11+.
 """
 
@@ -78,6 +77,8 @@ CHECKS = (
     "shared_runtime",
     "task_cleanup",
     "base_import",
+    "native_request",
+    "cleanup",
 )
 CORE_SUITES = {
     "vendor": ("test_verify_vendor.py", 45),
@@ -310,6 +311,7 @@ def core_checks(args: argparse.Namespace) -> None:
     if len(bases) != 1:
         raise ValueError("Expected exactly one current base wheel for core probes")
     base = bases[0].resolve()
+    verify_build(args.base, args.commit, args.run_id)
     version = re.search(
         r'^version = "([^"]+)"$',
         (root / "native/pyproject.toml").read_text(),
@@ -346,7 +348,7 @@ def core_checks(args: argparse.Namespace) -> None:
     check_source(root, args.commit)
     receipt = {
         "schema": 1,
-        "stage": "interface",
+        "stage": "internal-native",
         "commit": args.commit,
         "run_id": args.run_id,
         "wheel": {"filename": wheel.name, "sha256": digest(wheel)},
@@ -370,7 +372,7 @@ def verify_core_evidence(
     receipt = json.loads((directory / "core.json").read_bytes())
     if (
         receipt.get("schema") != 1
-        or receipt.get("stage") != "interface"
+        or receipt.get("stage") != "internal-native"
         or (receipt.get("commit"), receipt.get("run_id")) != (commit, run_id)
         or receipt.get("vendor", {}).get("verified_files") != 581
         or receipt["vendor"].get("one_tokio") is not True
@@ -394,6 +396,12 @@ def verify_core_evidence(
     context = json.loads((directory / "startup-context.json").read_bytes())
     if context.get("wheel_sha256") != wheel["sha256"]:
         raise ValueError("Core startup context wheel binding mismatch")
+    rust_pin = read_build_pins(root)["rust"]
+    require(
+        context.get("rustc", "").startswith(f"rustc {rust_pin} ")
+        and f"\nrelease: {rust_pin}\n" in context["rustc"],
+        "Core startup context actual compiler differs from source pin",
+    )
     source_files = context.get("source_files")
     if (
         context.get("schema") != 1
@@ -483,7 +491,7 @@ def validate_provenance(
     require(
         type(provenance["schema"]) is int
         and provenance["schema"] == 2
-        and provenance["stage"] == "interface"
+        and provenance["stage"] == "internal-native"
         and provenance["build"] == build
         and provenance["slot"] == install["slot"],
         "schema/build/cell mismatch",
@@ -717,7 +725,7 @@ def smoke(
                 "install",
                 "--only-binary=:all:",
                 "--no-cache-dir",
-                str(base.resolve()),
+                str(base.resolve()) + "[async]",
                 str(wheel.resolve()),
             ],
             cwd=workspace,
@@ -750,8 +758,238 @@ def smoke(
         evidence = json.loads(result.stdout)
         checks = evidence["checks"]
         if checks != dict.fromkeys(CHECKS, True):
-            raise ValueError(f"Incomplete interface smoke: {checks}")
+            raise ValueError(f"Incomplete native smoke: {checks}")
         return evidence
+
+
+# Original 108 cases, 26 native repetitions and all four factories' 60 new
+# real-service cases. This is the required #138 qualification profile baseline.
+INTEGRATION_MODULES = {
+    "test_async_client": 9,
+    "test_backend_parity": 48,
+    "test_batch_transactions": 8,
+    "test_composite_keys": 16,
+    "test_connection_reuse": 11,
+    "test_header_optimization": 3,
+    "test_key_affinity_operations": 28,
+    "test_live_nodes": 4,
+    "test_node_health": 8,
+    "test_request_compression": 4,
+    "test_response_compression": 2,
+    "test_sdk_config": 2,
+    "test_sync_client": 19,
+    "test_tls": 7,
+    "test_transactions": 12,
+    "test_wrong_dc_rack": 13,
+}
+
+
+def integration_report(path: Path) -> dict[str, Any]:
+    root = ElementTree.parse(path).getroot()
+    cases = list(root.iter("testcase"))
+    names = [f"{case.attrib['classname']}.{case.attrib['name']}" for case in cases]
+    require(
+        len(names) == len(set(names))
+        and not any(list(root.iter(tag)) for tag in ("skipped", "failure", "error")),
+        "Skipped, duplicate or unsuccessful integration cases",
+    )
+    for module, minimum in INTEGRATION_MODULES.items():
+        selected = [
+            case for case in cases if module in case.attrib["classname"].split(".")
+        ]
+        require(len(selected) >= minimum, f"Missing integration profile: {module}")
+        if module in {"test_backend_parity", "test_transactions"}:
+            for backend in ("python-sync", "python-async", "rust-sync", "rust-async"):
+                require(
+                    sum(backend in case.attrib["name"] for case in selected)
+                    >= minimum // 4,
+                    f"Missing integration backend: {module}/{backend}",
+                )
+    return {"passed": len(cases), "names": sorted(names), "sha256": digest(path)}
+
+
+def validate_targets(targets: dict[str, Any]) -> None:
+    from targets import DYNAMODB, SCYLLA
+
+    require(
+        set(targets) == {"scylla", "dynamodb_local"}, "Missing real integration targets"
+    )
+    for name, image, version in (
+        ("scylla", SCYLLA, "2026.2.0"),
+        ("dynamodb_local", DYNAMODB, "3.3.2"),
+    ):
+        value = targets[name]
+        require(
+            isinstance(value, dict)
+            and set(value) == {"image", "image_id", "version"}
+            and value["image"] == image
+            and re.fullmatch(r"sha256:[0-9a-f]{64}", value["image_id"]) is not None
+            and value["version"].startswith(version),
+            "Integration target identity mismatch",
+        )
+
+
+def verify_integration(
+    directory: Path, build: dict[str, str], base_hash: str
+) -> dict[str, Any]:
+    receipt = json.loads((directory / "integration.json").read_bytes())
+    require(
+        receipt.get("schema") == 1
+        and receipt.get("stage") == "internal-native"
+        and receipt.get("build") == build
+        and receipt.get("base_sha256") == base_hash,
+        "Integration source/run/wheel binding mismatch",
+    )
+    require(
+        receipt.get("tests") == integration_report(directory / "integration.xml"),
+        "Integration report proof mismatch",
+    )
+    require(
+        receipt.get("targets") == json.loads((directory / "targets.json").read_bytes()),
+        "Integration target proof mismatch",
+    )
+    validate_targets(receipt["targets"])
+    return receipt
+
+
+def integration_checks(args: argparse.Namespace) -> None:
+    """Test the retained Linux matrix wheel with real targets and no checkout imports."""
+    root = args.root.resolve()
+    check_source(root, args.commit)
+    build = verify_build(args.wheels, args.commit, args.run_id)
+    wheel = (args.wheels / build["filename"]).resolve()
+    bases = list(args.base.glob("*.whl"))
+    require(len(bases) == 1, "Expected one base wheel for integration")
+    base = bases[0].resolve()
+    base_hash = digest(base)
+    verify_build(args.base, args.commit, args.run_id)
+    version = read_build_pins(root)["version"]
+    output = args.output.resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    targets = json.loads(args.targets.read_bytes())
+    validate_targets(targets)
+    with tempfile.TemporaryDirectory(prefix="alternator-integration-") as directory:
+        workspace = Path(directory).resolve()
+        require(
+            not workspace.is_relative_to(root), "Integration must run outside checkout"
+        )
+        environment = workspace / "env"
+        venv.EnvBuilder(with_pip=True).create(environment)
+        executable = environment / "bin/python"
+        prepare_core_environment(root, executable, wheel, base, version, workspace)
+        subprocess.run(
+            [
+                str(executable),
+                "-I",
+                "-m",
+                "pip",
+                "install",
+                "--only-binary=:all:",
+                "--no-cache-dir",
+                "pytest-timeout==2.4.0",
+            ],
+            check=True,
+            cwd=workspace,
+            timeout=300,
+        )
+        site = Path(
+            subprocess.check_output(
+                [
+                    str(executable),
+                    "-I",
+                    "-c",
+                    "import sysconfig; print(sysconfig.get_path('purelib'))",
+                ],
+                text=True,
+            ).strip()
+        )
+        # Ignored local certificates are explicit test inputs; never copied into
+        # a distribution or accepted as dependency/source graph evidence.
+        for name in ("db.crt", "db.key"):
+            shutil.copyfile(root / "tests/scylla" / name, site / "tests/scylla" / name)
+        report = output / "integration.xml"
+        command = core_test_command(
+            executable, version, site / "tests/integration", report
+        )
+        command[command.index("--confcutdir") + 1] = str(site / "tests")
+        command.extend(
+            [
+                "--timeout=120",
+                "--integration-sync-backend=python",
+                "--integration-sync-backend=rust",
+            ]
+        )
+        command.extend(
+            f"--contract-backend={name}"
+            for name in ("python-sync", "python-async", "rust-sync", "rust-async")
+        )
+        env = isolated_environment(executable)
+        # Existing feature-gate fixtures and explicit targets are part of the profile.
+        for name in (
+            "SCYLLA_HOST",
+            "SCYLLA_PORT",
+            "SCYLLA_HTTPS_PORT",
+            "SCYLLA_VERSION",
+            "DYNAMODB_LOCAL_HOST",
+            "DYNAMODB_LOCAL_PORT",
+        ):
+            require(
+                os.environ.get(name),
+                f"Missing required integration target setting: {name}",
+            )
+        env["AWS_EC2_METADATA_DISABLED"] = "true"
+        # Check compiler absence in the very process that imports the tests.
+        command[3] = (
+            "import shutil; assert shutil.which('cargo') is None; assert shutil.which('rustc') is None; "
+            + command[3]
+        )
+        subprocess.run(command, cwd=workspace, env=env, check=True, timeout=1200)
+    require(digest(base) == base_hash, "Base wheel changed during integration")
+    verify_build(args.wheels, args.commit, args.run_id)
+    check_source(root, args.commit)
+    (output / "targets.json").write_bytes(canonical(targets))
+    receipt = {
+        "schema": 1,
+        "stage": "internal-native",
+        "build": build,
+        "base_sha256": base_hash,
+        "targets": targets,
+        "tests": integration_report(report),
+    }
+    (output / "integration.json").write_bytes(canonical(receipt))
+
+
+def seal_build(directory: Path, commit: str, run_id: str) -> None:
+    wheels = list(directory.glob("*.whl"))
+    require(len(wheels) == 1, "Expected exactly one wheel to seal")
+    wheel = wheels[0]
+    receipt = {
+        "filename": wheel.name,
+        "sha256": digest(wheel),
+        "commit": commit,
+        "run_id": run_id,
+    }
+    require(not (directory / "build.json").exists(), "Original build already sealed")
+    (directory / "build.json").write_bytes(canonical(receipt))
+    (directory / "SHA256SUMS").write_text(f"{receipt['sha256']}  {wheel.name}\n")
+
+
+def verify_build(directory: Path, commit: str, run_id: str) -> dict[str, str]:
+    receipt = json.loads((directory / "build.json").read_bytes())
+    require(
+        set(receipt) == {"filename", "sha256", "commit", "run_id"}
+        and (receipt["commit"], receipt["run_id"]) == (commit, run_id)
+        and Path(receipt["filename"]).name == receipt["filename"],
+        "Original build source/run identity mismatch",
+    )
+    wheel = directory / receipt["filename"]
+    require(digest(wheel) == receipt["sha256"], "Original build digest mismatch")
+    require(
+        (directory / "SHA256SUMS").read_text()
+        == f"{receipt['sha256']}  {wheel.name}\n",
+        "Original build checksum mismatch",
+    )
+    return receipt
 
 
 def record(args: argparse.Namespace) -> None:
@@ -763,6 +1001,8 @@ def record(args: argparse.Namespace) -> None:
         raise ValueError("Expected exactly one native wheel and one base wheel")
     wheel, base = wheels[0], bases[0]
     wheel_hash, base_hash = digest(wheel), digest(base)
+    verify_build(args.base, args.commit, args.run_id)
+    receipt = verify_build(args.wheels, args.commit, args.run_id)
     # Read static metadata without executing the package or requiring tomllib on 3.10.
     version_text = (root / "native/pyproject.toml").read_text()
     version = re.search(r'^version = "([^"]+)"$', version_text, re.MULTILINE)
@@ -774,15 +1014,9 @@ def record(args: argparse.Namespace) -> None:
         raise ValueError("Wheel bytes changed during installation tests")
     check_source(root, args.commit)
     args.output.mkdir(parents=True, exist_ok=True)
-    receipt = {
-        "filename": wheel.name,
-        "sha256": wheel_hash,
-        "commit": args.commit,
-        "run_id": args.run_id,
-    }
     install = {
         "schema": 1,
-        "stage": "interface",
+        "stage": "internal-native",
         "slot": slot,
         **receipt,
         "version": version[1],
@@ -792,7 +1026,7 @@ def record(args: argparse.Namespace) -> None:
     info = args.build_info
     provenance = {
         "schema": 2,
-        "stage": "interface",
+        "stage": "internal-native",
         "build": receipt,
         "slot": slot,
         "target": args.target,
@@ -841,10 +1075,12 @@ def aggregate(
     if len(bases) != 1:
         raise ValueError("Expected exactly one retained base wheel")
     base_hash = digest(bases[0])
+    verify_build(base, commit, run_id)
     receipts = []
     builds = []
     seen = set()
     common_identity = None
+    integration = None
     for path in sorted(directory.iterdir()):
         if not path.is_dir():
             raise ValueError("Expected only cell artifact directories")
@@ -855,13 +1091,13 @@ def aggregate(
         if (
             slot in seen
             or slot not in SLOTS
-            or install.get("stage") != "interface"
+            or install.get("stage") != "internal-native"
             or type(install.get("schema")) is not int
             or install["schema"] != 1
         ):
             raise ValueError("Unknown, duplicate or wrong-stage cell")
         if any(install.get(check) is not True for check in CHECKS):
-            raise ValueError("Incomplete isolated interface qualification")
+            raise ValueError("Incomplete isolated native qualification")
         expected = {
             key: install[key] for key in ("filename", "sha256", "commit", "run_id")
         }
@@ -878,6 +1114,8 @@ def aggregate(
         require(identity == common_identity, "cells disagree on execution identity")
         if (path / "SHA256SUMS").read_text() != f"{digest(wheel)}  {wheel.name}\n":
             raise ValueError("Wheel checksum mismatch")
+        if slot == "cp311/manylinux_2_28_x86_64":
+            integration = verify_integration(path, build, base_hash)
         seen.add(slot)
         builds.append(build)
         receipts.append(install)
@@ -889,13 +1127,14 @@ def aggregate(
         raise ValueError("Cells used different base wheels or versions")
     return {
         "schema": 1,
-        "stage": "interface",
+        "stage": "internal-native",
         "commit": commit,
         "run_id": run_id,
         "complete": True,
         "builds": builds,
         "installs": receipts,
         "release_qualified": False,
+        "integration": integration,
         "core": core,
     }
 
@@ -918,6 +1157,17 @@ def main() -> None:
     core.add_argument("--output", type=Path, required=True)
     core.add_argument("--commit", required=True)
     core.add_argument("--run-id", required=True)
+    seal = sub.add_parser("seal-build")
+    seal.add_argument("--wheels", type=Path, required=True)
+    seal.add_argument("--commit", required=True)
+    seal.add_argument("--run-id", required=True)
+    integration = sub.add_parser("integration-checks")
+    integration.add_argument("--root", type=Path, default=Path.cwd())
+    integration.add_argument("--targets", type=Path, required=True)
+    for name in ("wheels", "base", "output"):
+        integration.add_argument(f"--{name}", type=Path, required=True)
+    for name in ("commit", "run-id"):
+        integration.add_argument(f"--{name}", required=True)
     build = sub.add_parser("record")
     build.add_argument("--root", type=Path, default=Path.cwd())
     for name in ("wheels", "base", "build-info", "output"):
@@ -938,6 +1188,10 @@ def main() -> None:
         check_source(args.root, args.commit)
     elif args.command == "restore-bundle":
         restore_bundle(args.root, args.bundle, args.commit)
+    elif args.command == "seal-build":
+        seal_build(args.wheels, args.commit, args.run_id)
+    elif args.command == "integration-checks":
+        integration_checks(args)
     elif args.command == "record":
         record(args)
     elif args.command == "core-checks":
