@@ -319,6 +319,7 @@ def environment() -> dict[str, Any]:
         "platform": platform.platform(),
         "machine": platform.machine(),
         "cpu_count": os.cpu_count(),
+        "server_version": os.environ.get("SCYLLA_VERSION", "not recorded"),
         "load_average": os.getloadavg(),
         "versions": {name: importlib.metadata.version(name) for name in distributions},
         "base_import": alternator.__file__,
@@ -369,6 +370,7 @@ def run(args: argparse.Namespace) -> None:
         "conversion": conversions(args),
         "end_to_end": [],
     }
+    (output / "results.json").write_text(json.dumps(result, indent=2) + "\n")
     tables = []
     admin = create_client(config(args), auth=auth())
     try:
@@ -421,11 +423,14 @@ def run(args: argparse.Namespace) -> None:
                         ]
                         worker = subprocess.run(
                             command,
-                            check=True,
+                            check=False,
                             capture_output=True,
                             text=True,
                             timeout=600,
                         )
+                        log_name = f"worker-{backend}-{mode}-{size}-{concurrency}.log"
+                        (output / log_name).write_text(worker.stdout + worker.stderr)
+                        worker.check_returncode()
                         rows = json.loads(worker.stdout)
                         result["end_to_end"].extend(
                             {

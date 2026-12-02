@@ -259,7 +259,7 @@ jobs:
           AWS_EC2_METADATA_DISABLED: 'true'
         run: |
           python scripts/native/benchmark_ci.py --commit "$SOURCE_COMMIT" --run-id "$ORIGINAL_RUN_ID" \
-            --wheels dist-native --base dist-base --output dist-native
+            --wheels dist-native --base dist-base --targets dist-native/targets.json --output dist-native
       - name: Stop Linux integration targets
         if: always() && matrix.python == '3.11' && runner.os == 'Linux'
         run: docker compose down -v

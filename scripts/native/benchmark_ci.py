@@ -20,6 +20,7 @@ from ci import (
     prepare_core_environment,
     read_build_pins,
     require,
+    validate_targets,
     verify_build,
 )
 
@@ -32,6 +33,7 @@ def main() -> None:
     parser.add_argument("--wheels", type=Path, required=True)
     parser.add_argument("--base", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--targets", type=Path, required=True)
     parser.add_argument("--commit", required=True)
     parser.add_argument("--run-id", required=True)
     args = parser.parse_args()
@@ -39,6 +41,8 @@ def main() -> None:
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     check_source(root, args.commit)
+    targets = json.loads(args.targets.read_bytes())
+    validate_targets(targets)
     build = verify_build(args.wheels, args.commit, args.run_id)
     base_build = verify_build(args.base, args.commit, args.run_id)
     wheel = (args.wheels / build["filename"]).resolve()
@@ -68,7 +72,7 @@ def main() -> None:
             env=env,
             check=True,
         )
-        results = workspace / "results"
+        results = output / "benchmark-work"
         subprocess.run(
             [
                 str(executable),
@@ -89,6 +93,7 @@ def main() -> None:
         )
         report = json.loads((results / "results.json").read_bytes())
         require(report.get("complete") is True, "Incomplete benchmark report")
+        report["targets"] = targets
         report["build"] = build
         report["base_sha256"] = digest(base)
         (output / "benchmark-results.json").write_bytes(canonical(report))
