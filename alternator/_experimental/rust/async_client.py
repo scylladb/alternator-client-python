@@ -124,24 +124,29 @@ class NativeClient(ClientBase):
         return await self._execute("TransactWriteItems", kwargs)
 
     def _admin_method(self, name: str) -> Callable[..., Any]:
+        async def invoke(parameters: dict[str, Any]) -> Any:  # noqa: ANN401 -- SDK result
+            async with self._admin_lock:
+                self._check_open()
+                if self._delegate is None:
+                    self._delegate = await create_async_delegate(self._prepared)
+                self._check_open()
+                try:
+                    return await getattr(self._delegate, name)(**parameters)
+                except ClientError as error:
+                    translated = adapt_admin_error(error)
+                    if translated is error:
+                        raise
+                    raise translated from error
+
         async def call(**parameters: Any) -> Any:  # noqa: ANN401 -- SDK kwargs/result
             self._check_open()
-            task = asyncio.current_task()
-            assert task is not None
+            # Own just this operation, never the caller's application task. Its
+            # cancellation may unwind an async context and rejoin close; cleanup
+            # must not wait for that application's whole lifetime in return.
+            task = self._loop.create_task(invoke(parameters))
             self._admin_tasks.add(task)
             try:
-                async with self._admin_lock:
-                    self._check_open()
-                    if self._delegate is None:
-                        self._delegate = await create_async_delegate(self._prepared)
-                    self._check_open()
-                    try:
-                        return await getattr(self._delegate, name)(**parameters)
-                    except ClientError as error:
-                        translated = adapt_admin_error(error)
-                        if translated is error:
-                            raise
-                        raise translated from error
+                return await task
             finally:
                 self._admin_tasks.discard(task)
 

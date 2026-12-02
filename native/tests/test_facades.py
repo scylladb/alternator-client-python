@@ -356,11 +356,11 @@ async def test_failed_python_facade_initialization_closes_native_handle(
                 await asyncio.to_thread(rust.create_client, config)
         assert caught.value is failure
         assert len(handles) == 1
-        assert handles[0].closed  # type: ignore[attr-defined] -- opaque native handle
-        assert handles[0]._live_drivers() == 0  # type: ignore[attr-defined] -- opaque native handle
+        assert handles[0].closed  # type: ignore[attr-defined]  # opaque native handle
+        assert handles[0]._live_drivers() == 0  # type: ignore[attr-defined]  # opaque native handle
     finally:
         for handle in handles:
-            handle.close()  # type: ignore[attr-defined] -- opaque native handle
+            handle.close()  # type: ignore[attr-defined]  # opaque native handle
         await asyncio.to_thread(server.stop)
 
 

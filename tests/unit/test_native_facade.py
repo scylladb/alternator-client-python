@@ -12,7 +12,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from types import ModuleType, SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -434,3 +434,68 @@ def test_sync_close_releases_delegate_and_prepared_config_after_native_failure(
     assert repeated.value is failure
     assert order == ["native", "delegate", "prepared"]
     assert instance.closed
+
+
+def test_async_context_close_does_not_gather_application_task() -> None:
+    """Bound the entire child because cyclic close joins suppress cancellation."""
+    from pathlib import Path
+
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import runpy,sys; runpy.run_path(sys.argv[1])['_async_context_close_regression']()",
+            str(Path(__file__).resolve()),
+        ],
+        check=True,
+        timeout=10,
+    )
+
+
+def _async_context_close_regression() -> None:
+    async def run() -> None:
+        entered = asyncio.Event()
+        order: list[str] = []
+        handle = Handle()
+        prepared = prepare_config(Config(["127.0.0.1"], 8000))
+        instance = async_rust.NativeClient(
+            Extension(), cast(_facade.NativeHandle, handle), prepared
+        )
+
+        async def list_tables() -> None:
+            entered.set()
+            await asyncio.Future[None]()
+
+        delegate = SimpleNamespace(list_tables=list_tables)
+
+        async def create(_prepared: object) -> object:
+            return delegate
+
+        async def close(_delegate: object) -> None:
+            order.append("delegate")
+
+        original_close = type(prepared).close
+
+        def close_prepared(item: Any) -> None:  # noqa: ANN401 -- subprocess-only cleanup tracker
+            order.append("prepared")
+            original_close(item)
+
+        patch = pytest.MonkeyPatch()
+        patch.setattr(async_rust, "create_async_delegate", create)
+        patch.setattr(async_rust, "close_async_delegate", close)
+        patch.setattr(type(prepared), "close", close_prepared)
+
+        async def use() -> None:
+            async with instance:
+                await instance.list_tables()
+
+        worker = asyncio.create_task(use())
+        await asyncio.wait_for(entered.wait(), 2)
+        await asyncio.wait_for(instance.close(), 2)
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(worker, 2)
+        assert order == ["delegate", "prepared"]
+        assert handle.closes == 1
+        assert instance._admin_tasks == set()
+
+    asyncio.run(run())
