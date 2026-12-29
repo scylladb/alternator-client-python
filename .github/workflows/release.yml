@@ -1,91 +1,96 @@
 name: Release
 
+# Publishes a merged release/VERSION pull request. See RELEASING.md.
 on:
+  push:
+    branches: [main]
+    paths: [alternator/_version.py, native/pyproject.toml]
   workflow_dispatch:
     inputs:
-      release-version:
-        description: 'Version to release, e.g. v1.1.0; leave empty for the next patch'
-        required: false
+      pr:
+        description: 'Merged release PR number, to recover a release that did not start publishing'
+        required: true
         type: string
-        default: ''
 
 permissions:
   contents: read
 
-concurrency:
-  group: repository-release
-  cancel-in-progress: false
-
 jobs:
-  validate:
-    name: Pre-release checks
-    if: github.ref == 'refs/heads/main'
-    timeout-minutes: 30
+  handoff:
+    name: Verify merged release PR
+    if: github.repository == 'scylladb/alternator-client-python' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
+      actions: read
       contents: read
-      issues: read
-    env:
-      PYTHONDONTWRITEBYTECODE: '1'
-      RELEASE_VERSION: ${{ inputs.release-version }}
-      RELEASE_BASE_COMMIT: ${{ github.sha }}
-      RELEASE_REGISTRY: pypi
-      RELEASE_PRODUCTION_FLAG: '--production'
-      GH_TOKEN: ${{ github.token }}
+      pull-requests: read
     outputs:
-      baseline: ${{ steps.validate.outputs.baseline }}
-      version: ${{ steps.version.outputs.version }}
+      release: ${{ steps.landing.outputs.release }}
+      version: ${{ steps.landing.outputs.version }}
+      base: ${{ steps.landing.outputs.base }}
+      tree: ${{ steps.landing.outputs.tree }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Select release version
-        id: version
-        run: python3 scripts/release/capture.py version python3 scripts/release/pipeline.py select-version
-      - name: Check blockers before validation
+      - name: Verify the merged PR and its successful validation
+        id: landing
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/release/capture.py command python3 scripts/release/pipeline.py blockers
-      - name: Validate release
-        id: validate
-        uses: ./.github/actions/release-validate
-      - name: Recheck blockers before approval
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/release/capture.py command python3 scripts/release/pipeline.py blockers
-      - name: Upload sanitized validation logs
-        if: always()
+          RELEASE_PR: ${{ inputs.pr }}
+        run: python3 scripts/release/release_pr.py handoff "$RUNNER_TEMP/landed"
+      - name: Retain the verified release identity
+        if: steps.landing.outputs.release == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: validation-logs-${{ github.run_attempt }}
-          path: release-logs/
-          if-no-files-found: ignore
-          retention-days: 7
+          name: release-landed
+          path: ${{ runner.temp }}/landed/
+          if-no-files-found: error
+          retention-days: 30
 
   release:
     name: Release
-    if: github.ref == 'refs/heads/main' && needs.validate.result == 'success'
+    needs: handoff
+    if: needs.handoff.outputs.release == 'true'
     timeout-minutes: 30
-    needs: validate
     runs-on: ubuntu-latest
     environment: release
+    # Serialize only credentialed work; ordinary pushes must not displace a waiting release.
+    concurrency:
+      group: repository-release
+      cancel-in-progress: false
     permissions:
+      actions: read
       contents: write
       id-token: write
       issues: read
+      pull-requests: read
     env:
       PYTHONDONTWRITEBYTECODE: '1'
-      RELEASE_VERSION: ${{ needs.validate.outputs.version }}
-      RELEASE_BASE_COMMIT: ${{ needs.validate.outputs.baseline }}
+      RELEASE_VERSION: ${{ needs.handoff.outputs.version }}
+      RELEASE_BASE_COMMIT: ${{ needs.handoff.outputs.base }}
       RELEASE_REGISTRY: pypi
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.validate.outputs.baseline }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Download the verified release identity
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: release-landed
+          path: ${{ runner.temp }}/landed
+      - name: Reverify the merged PR and its validation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_PR: ${{ inputs.pr }}
+        run: python3 scripts/release/release_pr.py publish-input "$RUNNER_TEMP/landed"
+      - name: Start from the parent of the merged commit
+        run: git -c core.hooksPath=/dev/null checkout --detach "$RELEASE_BASE_COMMIT"
       - name: Recheck blockers after approval
         env:
           GH_TOKEN: ${{ github.token }}
@@ -95,6 +100,10 @@ jobs:
         with:
           private-key: ${{ secrets.GPG_PRIVATE_KEY }}
           passphrase: ${{ secrets.GPG_PASSPHRASE }}
+      - name: Require the prepared tag to match the merged PR
+        env:
+          RELEASE_TREE: ${{ needs.handoff.outputs.tree }}
+        run: python3 scripts/release/capture.py command python3 scripts/release/release_pr.py verify-tags "$RELEASE_VERSION" "$RELEASE_BASE_COMMIT" "$RELEASE_TREE"
       - name: Save verified recovery artifacts before publication
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -114,7 +123,8 @@ jobs:
         uses: pypa/gh-action-pypi-publish@cef221092ed1bacb1cc03d23a2d87d1d172e277b # release/v1
         with:
           packages-dir: packages/
-      - name: Atomically push release commit to main and signed tag
+      # The signed release commit is published through its tag; main is not pushed.
+      - name: Push signed release tag
         env:
           GH_TOKEN: ${{ github.token }}
         id: scm

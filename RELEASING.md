@@ -5,8 +5,8 @@ Python.
 
 ## Prerequisites
 
-1. You must have write access to the repository and permission to run the
-   release workflow.
+1. You must have write access to the repository to push a `release/VERSION`
+   branch and merge its pull request.
 2. PyPI trusted publishing must authorize this repository's release workflow.
    PyPI must authorize `release.yml`. The registration must use owner `scylladb`, repository
    `alternator-client-python`, project `alternator-client` and environment `release`.
@@ -44,44 +44,64 @@ explanation than the automatically generated pull-request list.
 
 Pre-release versions use suffixes such as `-alpha.1`, `-beta.1`, and `-rc.1`.
 Python spellings such as `2.1.0a1`, `2.1.0b1`, and `2.1.0rc1` are also accepted.
-The workflow normalizes the package version to Python's version format; for
-example, input `2.1.0-rc.1` produces package version `2.1.0rc1` and Git tag
-`v2.1.0-rc.1`. These spellings identify the same PyPI version and cannot be used
-for separate releases. Never reuse a published version.
+Release branches use the Python spelling, which is also what the version files
+hold: `release/2.1.0rc1` produces package version `2.1.0rc1` and Git tag
+`v2.1.0rc1`. The dry run accepts either spelling. Both spellings identify the same
+PyPI version and cannot be used for separate releases. Never reuse a published
+version.
 
-## Run the Release Workflow
+## Release Through a Pull Request
 
-Run **Actions → Release → Run workflow** from `main`. The optional
-**release-version** string defaults to empty and is described as
-“Version to release, e.g. v1.1.0; leave empty for the next patch”. Empty
-input increments the highest stable root `vX.Y.Z` tag, ignoring prereleases and
-module-prefixed tags. An explicit `v2.0.2` selects that version; existing unprefixed
-and Python prerelease spellings remain accepted. The selected version passes from
-validation to publication unchanged. Every release runs all project and release
-helper tests, lint, builds, metadata and publication checks. Ordinary push/PR CI
-remains independent: each release validates its own selected commit.
+Releases are published from a merged, version-only pull request. Nothing is pushed
+to `main`: the signed release commit is published through its tag.
 
-The production workflow has two jobs:
+1. From a clean checkout of current `main`, generate the version change and push it
+   to a `release/VERSION` branch of this repository (not a fork):
 
-1. **validate**, without release credentials or environment approval, checks input
-   syntax, unused registry version, tooling, unit/integration tests, release helper
-   tests (including disposable Git/GPG keys and real builds), lint and an unsigned
-   build. It exports the validated baseline SHA and rechecks remote `main`.
-2. **release**, on a fresh runner after approval in environment `release`, checks
-   that `main` still identifies the validated baseline. It creates one signed
-   release commit updating `alternator/_version.py` and `native/pyproject.toml`
-   together, builds/checks the pure Python distributions without GPG credentials,
-   signs distributions/checksums, and creates a local signed annotated tag. There
-   is no development bump, Cargo version change or native package publication.
+   ```bash
+   git switch -c release/2.2.0 origin/main
+   python3 scripts/release/release_pr.py prepare --version 2.2.0
+   git commit -am 'Release v2.2.0'
+   git push origin release/2.2.0
+   ```
 
-Before upload, it verifies history, metadata, signatures, tag target and recovery
-hashes, saves recovery artifacts and rechecks remote `main`. Publication proceeds
-in this order: **PyPI upload → atomic push of commit to `main` and tag → GitHub
-release**. A failed stage stops all later stages. If `main` advances during upload,
-the exact baseline lease rejects the push and requires manual reconciliation.
+   This updates `alternator/_version.py` and `native/pyproject.toml` together. The
+   version must be above the current one. Cargo versions do not change.
+2. Open the pull request against `main`. Keep exactly one commit. **Release PR**
+   (`release-pr.yml`) recomputes the change from the base revision and rejects any
+   other difference. On that exact commit, without release credentials, it checks
+   release blockers, the unused registry version, tag and GitHub release, runs the
+   release helper tests (including disposable Git/GPG keys and real builds), lint,
+   unit and integration tests, then builds and checks unsigned distributions.
+3. After approval and a successful **Release PR validation** job, use **Squash and
+   merge**. `main` requires signed commits, which GitHub's rebase merge does not
+   create. If `main` advanced, update the branch and let validation run again first.
+4. The merge starts **Release** (`release.yml`). Its `handoff` job checks the PR, the
+   exact merged source and the successful validation of that PR head. The `release`
+   job waits for approval of environment `release`, then repeats those checks on a
+   fresh runner.
+5. The `release` job starts from the parent of the merged commit and creates one
+   signed release commit with the same version change. It builds and checks the pure
+   Python distributions without GPG credentials, signs distributions and checksums,
+   and creates a local signed annotated tag. It stops unless the tagged source equals
+   the merged PR exactly. There is no native package publication.
 
-Open issues **and pull requests** labelled `release-blocker` stop production before
-validation, before approval, after approval, and before each publication stage.
+`main` keeps the last released version, so there is no development version to reopen
+and `release_pr.py prepare-next` is refused. `main` may advance during publication
+without affecting the release.
+
+If a merged release never started publishing, dispatch **Release** from `main` with
+its PR number. The same checks apply. Do not use this after a registry upload may
+have started; follow the recovery steps below.
+
+Before upload, the workflow verifies history, metadata, signatures, tag target and
+recovery hashes and saves recovery artifacts. Publication proceeds in this order:
+**PyPI upload → push of the signed tag → GitHub release**. A failed stage stops all
+later stages.
+
+Open issues **and pull requests** labelled `release-blocker` stop release PR
+validation at its start and end, and production after approval and before each
+publication stage.
 All pages are checked; API errors stop publication. Discovery of any existing
 GitHub release or draft also stops automation for manual recovery. New releases
 follow draft creation, attachment of verified assets, remote hash verification,
@@ -91,16 +111,17 @@ historical release notes are not copied into every release.
 
 For a preview, run **Actions → Release dry run** (`release-dry-run.yml`) from
 `main`. Its only input is the optional **release-version** string, described as
-“Version to preview, e.g. v1.1.0; leave empty for the next patch”. Selection uses
-the same rules as production. The preview runs all validation, lint, tests and
+“Version to preview, e.g. v1.1.0; leave empty for the next patch”. Empty input
+increments the highest stable root `vX.Y.Z` tag, ignoring prereleases and
+module-prefixed tags. The preview runs all validation, lint, tests and
 unsigned package builds, then records filenames and SHA-256 hashes in the run
 summary. It needs no signing secrets, environment approval or registry credentials;
 it performs no upload to PyPI/TestPyPI and creates no remote Git refs or GitHub
 release. Download unsigned distributions from the `release-preview` artifact.
 
-Both workflows share the `repository-release` concurrency group with cancellation
-disabled, including validation. Both run only on `main` and bound each job to 30
-minutes. All shell stages use bounded complete-stream redaction before command
+The production `release` job and the dry run share the `repository-release`
+concurrency group with cancellation disabled. Both run only on `main` and are bound
+to 30 minutes. All shell stages use bounded complete-stream redaction before command
 output reaches logs. Sanitized logs and unsigned preview artifacts last seven days.
 
 Production retains exact signed distributions, checksums/signatures, a full Git
@@ -220,10 +241,11 @@ git tag --verify "v${VERSION}"
 ### Validation Fails
 
 - Use `X.Y.Z` or an accepted prerelease suffix such as `X.Y.Z-rc.1` or `X.Y.Zrc1`.
-  The workflow sets `alternator/_version.py` automatically.
+  `release_pr.py prepare` sets both version files.
 - Ensure `vX.Y.Z` does not already exist and the version has never been
   published to the target package index.
-- Confirm the workflow is running for the reviewed commit on `main`.
+- If the version check rejects the PR, run the prepare command again from current
+  `main` and keep one commit.
 
 ### GPG Signing Fails
 
@@ -269,11 +291,11 @@ hashes. Recovery never needs the signing private key.
 
 | Last completed stage | Recovery |
 | --- | --- |
-| Validation or preparation only, definitely no upload | Correct the cause. A fresh dispatch is allowed after confirming the version, tag and GitHub release are unused. If using the saved preparation, preserve its original verified objects/assets. |
+| Validation or preparation only, definitely no upload | Correct the cause. A fresh dispatch with the merged PR number is allowed after confirming the version, tag and GitHub release are unused. If using the saved preparation, preserve its original verified objects/assets. |
 | Registry upload failed or outcome uncertain | Compare the registry's file names and downloaded SHA-256 hashes with the manifest. If no files exist, a package owner may upload the original `packages/` files using approved registry credentials. If only some files exist, upload only the missing original files after verifying every existing hash. Never use `skip-existing` or rebuild. |
-| Registry complete, SCM push absent | Set `origin` to the canonical repository and authenticate. Recheck blockers and baseline, then use `python3 scripts/release/pipeline.py push` to atomically push both original refs with the exact baseline lease. |
-| SCM push uncertain | Read both remote refs. Require the manifest's exact commit and signed tag object. If both match, proceed to GitHub. If either differs or only one exists, stop for manual reconciliation. Never force-push or replace/delete a tag. |
-| SCM complete, no GitHub release/draft | After verifying remote refs and registry hashes, run `python3 scripts/release/pipeline.py github`. It rechecks blockers and creates a new draft, attaches verified assets, verifies remote hashes, then publishes. |
+| Registry complete, tag push absent | Set `origin` to the canonical repository and authenticate. Recheck blockers, then use `python3 scripts/release/pipeline.py push` to push the original signed tag. |
+| Tag push uncertain | Read the remote tag. If it is the manifest's exact signed tag object, proceed to GitHub. If it differs, stop for manual reconciliation. Never force-push or replace/delete a tag. |
+| SCM complete, no GitHub release/draft | After verifying the remote tag and registry hashes, run `python3 scripts/release/pipeline.py github`. It rechecks blockers and creates a new draft, attaches verified assets, verifies remote hashes, then publishes. |
 | Existing GitHub draft | Inspect the recorded draft id, tag target and every asset name/hash. Attach only missing original assets after verifying existing ones. Recheck blockers and signatures before publishing that exact draft. Automation refuses to adopt drafts; do not delete/recreate them or overwrite assets. |
 | GitHub published | Verify immutable tag/assets and registry hashes. No republishing is needed. A discrepancy requires a separate corrective release. |
 
@@ -283,11 +305,6 @@ Download assets and verify their manifest hashes/signatures. Once all match and
 blockers are clear, an authorized maintainer can publish that exact draft with
 `gh api --method PATCH repos/scylladb/alternator-client-python/releases/DRAFT_ID -F draft=false`.
 The regular helper deliberately stops at any existing draft or release.
-
-If `main` advanced during upload, reconcile manually with maintainers while
-preserving the uploaded bytes and original signed commit/tag. Do not reset `main`,
-replace the prepared objects, rebuild packages or dispatch the same version.
-Do not push only the tag as a workaround. A fresh version may be required.
 
 ## Yank a Bad Release
 

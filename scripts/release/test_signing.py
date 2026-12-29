@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 import signing
 import pipeline
+import release_pr
 
 ROOT = Path(__file__).resolve().parents[2]
 REPOSITORY_PRIMARY = signing.PRIMARY
@@ -418,30 +419,45 @@ class SigningTests(unittest.TestCase):
             self.assertIn("Expected exactly one prepared release commit", result.stderr)
             self.assertFalse(list(directory.glob("release-signing-*")))
 
-    def test_atomic_push_publishes_both_refs_and_rejects_racing_tag(self):
+    def test_push_publishes_only_the_tag_and_rejects_racing_tag(self):
         with self.make_repository() as directory:
             baseline = os.environ["RELEASE_BASE_COMMIT"]
             signing.run(["make", "release-prepare"])
             signing.run(["make", "release-tag"])
             prepared = signing.run(["git", "rev-parse", "HEAD"]).strip()
-            remote = directory / "remote.git"
-            signing.run(["git", "init", "--bare", "--quiet", str(remote)])
-            signing.run(["git", "remote", "add", "origin", str(remote)])
-            signing.run(["git", "push", "origin", baseline + ":refs/heads/main"])
+            tag_object = signing.run(["git", "rev-parse", "refs/tags/v1.0.0"]).strip()
+            # main may advance while a release is published.
+            with self.session():
+                advanced = signing.run(["git", "commit-tree", baseline + "^{tree}", "-p", baseline,
+                                        "-m", "Later change"]).strip()
             data = {"baseline": baseline, "tag": "v1.0.0", "registry": "pypi"}
-            with patch.object(pipeline, "verify_recovery", return_value=data), patch.object(pipeline, "blockers"):
-                pipeline.push()
-            self.assertEqual(signing.run(["git", "--git-dir=" + str(remote), "rev-parse", "main"]).strip(), prepared)
-            self.assertEqual(signing.run(["git", "--git-dir=" + str(remote), "rev-parse", "v1.0.0^{commit}"]).strip(), prepared)
-            # Recreate a separate remote with a conflicting tag. Atomic push must
-            # leave main at the baseline even though that individual update is valid.
-            other = directory / "conflict.git"
-            signing.run(["git", "init", "--bare", "--quiet", str(other)])
-            signing.run(["git", "remote", "set-url", "origin", str(other)])
-            signing.run(["git", "push", "origin", baseline + ":refs/heads/main", baseline + ":refs/tags/v1.0.0"])
-            with patch.object(pipeline, "verify_recovery", return_value=data), patch.object(pipeline, "blockers"), self.assertRaises(pipeline.ReleaseError):
-                pipeline.push()
-            self.assertEqual(signing.run(["git", "--git-dir=" + str(other), "rev-parse", "main"]).strip(), baseline)
+            for name, tags in [("remote", []), ("conflict", [baseline + ":refs/tags/v1.0.0"])]:
+                remote = directory / (name + ".git")
+                signing.run(["git", "init", "--bare", "--quiet", str(remote)])
+                signing.run(["git", "config", "remote.origin.url", str(remote)])
+                signing.run(["git", "push", "origin", advanced + ":refs/heads/main", *tags])
+                with self.subTest(name=name), patch.object(pipeline, "verify_recovery", return_value=data), \
+                        patch.object(pipeline, "blockers"):
+                    if tags:
+                        with self.assertRaises(pipeline.ReleaseError):
+                            pipeline.push()
+                    else:
+                        pipeline.push()
+                refs = dict(line.split()[::-1] for line in
+                            signing.run(["git", "ls-remote", "--refs", "origin"]).splitlines())
+                self.assertEqual(refs, {"refs/heads/main": advanced,
+                                        "refs/tags/v1.0.0": baseline if tags else tag_object})
+                self.assertEqual(signing.run(["git", "rev-parse", "v1.0.0^{commit}"]).strip(), prepared)
+
+    def test_prepared_tag_matches_release_pull_request(self):
+        with self.make_repository():
+            baseline = os.environ["RELEASE_BASE_COMMIT"]
+            expected = release_pr.release_tree(baseline, "1.0.0")
+            signing.run(["make", "release-prepare"])
+            signing.run(["make", "release-tag"])
+            release_pr.verify_tags("1.0.0", baseline, expected)
+            with self.assertRaisesRegex(release_pr.ReleaseError, "differs"):
+                release_pr.verify_tags("1.0.0", baseline, release_pr.tree(baseline))
 
     def test_prepared_metadata_and_extra_changes_are_rejected(self):
         with self.make_repository():

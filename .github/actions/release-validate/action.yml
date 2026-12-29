@@ -1,20 +1,13 @@
 name: Validate release
 description: Current-run checks without release credentials
-outputs:
-  baseline:
-    description: Validated main revision
-    value: ${{ steps.baseline.outputs.sha }}
 runs:
   using: composite
   steps:
-    - name: Validate dispatch and baseline
-      id: baseline
+    - name: Validate source revision
       shell: bash
       run: |
         python3 scripts/release/capture.py command bash -euo pipefail <<'RELEASE_COMMAND'
-        test "$GITHUB_REF" = refs/heads/main
         test "$(git rev-parse HEAD)" = "$RELEASE_BASE_COMMIT"
-        printf 'sha=%s\n' "$RELEASE_BASE_COMMIT" >> "$GITHUB_OUTPUT"
         RELEASE_COMMAND
     - name: Install uv
       uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
@@ -66,6 +59,3 @@ runs:
         make release-build RELEASE_WORKFLOW=1
         python3 scripts/release/pipeline.py metadata
         RELEASE_COMMAND
-    - name: Recheck main after validation
-      shell: bash
-      run: python3 scripts/release/capture.py command python3 scripts/release/pipeline.py main

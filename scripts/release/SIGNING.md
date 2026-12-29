@@ -59,11 +59,12 @@ commit signing session opens. Package tooling and metadata checks receive neithe
 release credential values/file paths nor session Git/GPG configuration. Artifact
 signing uses a separate session after the build succeeds. In Actions these are
 separate `release-commit`, `release-build`, and `release-sign` steps; only the signing
-steps receive signing secrets. Validation runs first in a separate job without a
-protected environment or signing secrets. Only after validation succeeds does the
-release-preparation job request environment approval and start on a fresh runner.
-It checks out the exact validated SHA and recreates the requested version; no
-validation workspace or executable artifacts are restored. Building and artifact
+steps receive signing secrets. Validation runs first on the release pull request,
+without a protected environment or signing secrets. After the merge, the release job
+requests environment approval and starts on a fresh runner. It checks out the parent
+of the merged commit, recreates the version change and requires the tagged source to
+equal the merged pull request; no validation workspace or executable artifacts are
+restored. Building and artifact
 signing still share this release runner, so credential scoping does not protect
 against arbitrary build code or same-user persistence within that runner.
 `release-tag` requires `release-source.bundle` from preparation and checks that its advertised commit matches both the current commit and the requested
@@ -127,9 +128,9 @@ following the repository's recovery instructions.
 
 Configure **Settings → Environments → release** to require one approval from
 `nikagra` or `dkropachev`, allow self-review, disable administrator bypass and
-permit only branch `main`. Production uses one protected job after validation.
-Production and unsigned previews share workflow-level concurrency and never cancel
-an active publication. The preview has no protected job or signing secrets.
+permit only branch `main`. Production uses one protected job after the merged pull
+request is verified. That job and unsigned previews share a concurrency group and
+never cancel an active publication. The preview has no protected job or signing secrets.
 
 Upload environment `GPG_PRIVATE_KEY` and `GPG_PASSPHRASE` from the original secure
 material; GitHub secrets cannot be downloaded. Supply values through stdin, for
@@ -164,8 +165,8 @@ Python-specific release preparation in place of Maven's release/SCM plugins:
   and both expected metadata edits, rejecting unrelated changes. Python has no separate
   development-version commit. Tagging additionally checks the prepared bundle,
   version, signed annotated tag, and exact target. Published tags are never moved.
-- Historical release dispatch is unsupported: every workflow run must start on
-  `main`. Consumer verification of historical certificates remains supported.
+- Historical release dispatch is unsupported: only a merged release pull request on
+  `main` can be published, and only its tag is pushed. Consumer verification of historical certificates remains supported.
 - Build and metadata tooling run after the signing session ends, with credential
   inputs, GitHub/OIDC tokens and runtime signing settings removed. The build and metadata frontends
   are pinned. A fresh session signs the resulting distributions and checksums.
