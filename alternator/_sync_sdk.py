@@ -70,7 +70,8 @@ def configure_sync_connection_pools(
                                 f"{config.scheme}://{_format_host_port(host, config.port)}"
                             ).host
                             if parsed_host is not None:
-                                # Pool keys lowercase even IPv6 zone identifiers.
+                                # Older urllib3 lowercases IPv6 zone identifiers in
+                                # pool keys and 2.8.1 keeps them; compare lowercase.
                                 normalized.add(parsed_host.lower())
                         except LocationParseError:
                             # An unrelated malformed discovery host must not
@@ -79,13 +80,13 @@ def configure_sync_connection_pools(
                             continue
                     pools._maxsize = max(
                         pools._maxsize,
-                        len(hosts) + (pool_key.key_host not in normalized),
+                        len(hosts) + (pool_key.key_host.lower() not in normalized),
                     )
                     # Keep current pools newer than retired pools, so the
                     # SDK's insertion evicts a retired entry first. Promotion
                     # and insertion share its reentrant cache lock.
                     for key in pools.keys():  # noqa: SIM118 -- urllib3's cache disallows iteration
-                        if key.key_host in normalized:
+                        if key.key_host.lower() in normalized:
                             pools.get(key)
                 return original_lookup(pool_key, request_context)
 
