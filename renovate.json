@@ -4,9 +4,19 @@
     "config:recommended",
     "helpers:pinGitHubActionDigests"
   ],
-  "dependencyDashboard": true,
-  "minimumReleaseAge": "90 days",
+  "commitBodyTable": true,
+  "prBodyTemplate": "{{{header}}}{{{table}}}{{{warnings}}}{{{notes}}}",
+  "prBodyColumns": ["Package", "Type", "Update", "Change", "Pending", "Release notes"],
+  "prBodyDefinitions": {"Release notes": "{{#each releases}}{{#if releaseNotes.url}}[{{{version}}}]({{{releaseNotes.url}}}) {{/if}}{{/each}}"},
+  "dependencyDashboard": {"enabled": true},
+  "minimumReleaseAge": "60 days",
   "minimumReleaseAgeBehaviour": "timestamp-required",
   "internalChecksFilter": "strict",
-  "prCreation": "not-pending"
+  "prCreation": "not-pending",
+  "packageRules": [
+    {
+      "matchManagers": ["github-actions"],
+      "schedule": ["* * * * 6"]
+    }
+  ]
 }
