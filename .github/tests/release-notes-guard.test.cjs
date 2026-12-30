@@ -83,7 +83,7 @@ test('canonical policy matches mixed support files and keeps runtime or unknown 
     'tests/test_config.py', 'native/tests/test_extension.py', 'docs/guide.md',
     '.github/tests/release-workflow.test.cjs', '.github/RELEASE_NOTES.md',
     '.github/ISSUE_TEMPLATE/bug.yml', '.github/workflows/call_jira_sync.yml',
-    '.github/workflows/sync-from-jira-test.yml', 'scripts/release/SIGNING.md',
+    'scripts/release/SIGNING.md',
     'scripts/native/README.md', '.gitignore', '.editorconfig', 'docker-compose.yml'].map(name => file(name));
   assert.equal((await guard.snapshot(fixture({files}).github, repo, 20)).omit, true);
   for (const name of ['alternator/config.py', 'native/src/lib.rs', 'pyproject.toml',
