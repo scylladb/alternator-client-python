@@ -156,7 +156,7 @@ test('Jira caller filters only exact logical omission-marker add/remove events',
       assert.equal(evaluate({event: {action, label: {name: name.toLowerCase()}}}), !skip);
     }
   }
-  assert.equal(job.uses, 'scylladb/github-automation/.github/workflows/main_pr_events_jira_sync.yml@main');
+  assert.match(job.uses, /^scylladb\/github-automation\/\.github\/workflows\/main_pr_events_jira_sync\.yml@[0-9a-f]{40}$/);
   assert.equal(job.with.caller_action, '${{ github.event.action }}');
   assert.equal(job.secrets.caller_jira_auth, '${{ secrets.USER_AND_KEY_FOR_JIRA_AUTOMATION }}');
 });
