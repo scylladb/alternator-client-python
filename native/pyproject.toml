@@ -7,7 +7,7 @@ name = "alternator-client-rust-backend"
 version = "2.1.0"
 description = "Experimental native backend for the ScyllaDB Alternator Python client"
 readme = "README.md"
-requires-python = ">=3.10,<3.15"
+requires-python = ">=3.15,<3.16"
 license = "Apache-2.0"
 license-files = ["LICENSE", "vendor/tokio/LICENSE", "vendor/NOTICE.txt"]
 authors = [{name = "ScyllaDB", email = "info@scylladb.com"}]
