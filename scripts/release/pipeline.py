@@ -126,7 +126,7 @@ def check_main(expected):
     ).splitlines()
     if lines != [expected + "\trefs/heads/main"]:
         raise ReleaseError(
-            "Remote main advanced; stop and reconcile any completed publication manually."
+            "Remote main advanced; start a new preview from its current tip."
         )
 
 
@@ -330,9 +330,8 @@ def checkpoint(registry, production):
         release_available(tag)
         check_tag_available(tag)
     registry_available(registry, normalized)
-    verify_recovery()
     # Last operation before the PyPA action starts the registry upload.
-    check_main(os.environ["RELEASE_BASE_COMMIT"])
+    verify_recovery()
 
 
 def push():
@@ -342,8 +341,8 @@ def push():
             "TestPyPI preparations cannot write remote Git refs or GitHub releases."
         )
     blockers()
-    check_main(data["baseline"])
-    # Exact lease also rejects main advancing during the upload or push handshake.
+    # The signed release commit is published through its tag; main is never written.
+    # Without force, Git rejects a tag that already exists remotely.
     command(
         [
             "git",
@@ -352,17 +351,21 @@ def push():
             "-c",
             "credential.helper=!gh auth git-credential",
             "push",
-            "--atomic",
-            "--force-with-lease=refs/heads/main:" + data["baseline"],
             "origin",
-            "HEAD:refs/heads/main",
             "refs/tags/" + data["tag"],
         ]
     )
 
 
 def release_body(tag, normalized):
-    notes = api("releases/generate-notes", {"tag_name": tag})["body"]
+    import release_pr
+
+    payload = {"tag_name": tag}
+    # Release commits are reachable only through tags, so GitHub cannot infer the previous one.
+    previous = release_pr.previous_tag(normalized)
+    if previous:
+        payload["previous_tag_name"] = previous
+    notes = api("releases/generate-notes", payload)["body"]
     return (
         notes
         + f'''
@@ -479,7 +482,6 @@ def main():
             "select-version",
             "preview",
             "blockers",
-            "main",
             "available",
             "metadata",
             "manifest",
@@ -499,8 +501,6 @@ def main():
             preview()
         elif args.operation == "blockers":
             blockers()
-        elif args.operation == "main":
-            check_main(os.environ["RELEASE_BASE_COMMIT"])
         elif args.operation == "available":
             requested, normalized, tag = identity()
             registry_available(args.registry, normalized)

@@ -13,6 +13,7 @@ from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 
 import pipeline
+import release_pr
 import version
 
 
@@ -132,7 +133,7 @@ class GateTests(unittest.TestCase):
                 version.set_versions("3.0.0")
             self.assertIn('"2.0.0rc1"', Path(version.FILES[0]).read_text())
 
-    def test_checkpoint_final_operation_rechecks_main(self):
+    def test_checkpoint_rechecks_publication_state_and_ignores_main(self):
         for production in [True, False]:
             calls = []
             with (
@@ -155,29 +156,11 @@ class GateTests(unittest.TestCase):
                 ),
             ):
                 pipeline.checkpoint("pypi", production)
-            self.assertEqual(calls[-1], "check_main")
-            self.assertEqual("blockers" in calls, production)
-
-    def test_main_advance_at_final_upload_checkpoint_stops_release(self):
-        for production in (True, False):
-            with (
-                patch.dict(
-                    os.environ, RELEASE_VERSION="1.0.0", RELEASE_BASE_COMMIT="base"
-                ),
-                patch.multiple(
-                    pipeline,
-                    blockers=Mock(),
-                    release_available=Mock(),
-                    check_tag_available=Mock(),
-                    registry_available=Mock(),
-                    verify_recovery=Mock(),
-                ),
-                patch.object(
-                    pipeline, "command", return_value="advanced\trefs/heads/main\n"
-                ),
-                self.assertRaisesRegex(pipeline.ReleaseError, "Remote main advanced"),
-            ):
-                pipeline.checkpoint("pypi" if production else "testpypi", production)
+            self.assertEqual(calls[-1], "verify_recovery")
+            self.assertIn("registry_available", calls)
+            self.assertNotIn("check_main", calls)
+            for name in ("blockers", "release_available", "check_tag_available"):
+                self.assertEqual(name in calls, production)
 
     def test_testpypi_cannot_write_git_or_github(self):
         for operation in (pipeline.push, pipeline.github_release):
@@ -191,20 +174,19 @@ class GateTests(unittest.TestCase):
                 operation()
             command.assert_not_called()
 
-    def test_push_uses_exact_lease_and_atomic_and_stops_on_advance(self):
+    def test_push_publishes_only_the_tag_and_stops_on_blockers(self):
         data = {"baseline": "base", "tag": "v1.0.0", "registry": "pypi"}
-        for advances in [False, True]:
+        for blocked in [False, True]:
             with (
                 patch.object(pipeline, "verify_recovery", return_value=data),
-                patch.object(pipeline, "blockers"),
                 patch.object(
                     pipeline,
-                    "check_main",
-                    side_effect=pipeline.ReleaseError("advanced") if advances else None,
+                    "blockers",
+                    side_effect=pipeline.ReleaseError("blocked") if blocked else None,
                 ),
                 patch.object(pipeline, "command") as command,
             ):
-                if advances:
+                if blocked:
                     with self.assertRaises(pipeline.ReleaseError):
                         pipeline.push()
                     command.assert_not_called()
@@ -219,10 +201,7 @@ class GateTests(unittest.TestCase):
                             "-c",
                             "credential.helper=!gh auth git-credential",
                             "push",
-                            "--atomic",
-                            "--force-with-lease=refs/heads/main:base",
                             "origin",
-                            "HEAD:refs/heads/main",
                             "refs/tags/v1.0.0",
                         ],
                     )
@@ -308,6 +287,22 @@ class GateTests(unittest.TestCase):
                         self.assertEqual(calls[1][1]["draft"], True)
                         self.assertIn("upload", calls[2])
                         self.assertNotIn("--clobber", calls[2])
+
+    def test_generated_notes_start_from_the_previous_release_tag(self):
+        for previous in ("v2.0.2", None):
+            payload = {"tag_name": "v2.1.0"}
+            if previous:
+                payload["previous_tag_name"] = previous
+            with (
+                self.subTest(previous=previous),
+                patch.object(release_pr, "previous_tag", return_value=previous) as tag,
+                patch.object(pipeline, "repository", return_value="owner/repo"),
+                patch.object(pipeline, "api", return_value={"body": "Notes"}) as api,
+            ):
+                body = pipeline.release_body("v2.1.0", "2.1.0")
+                self.assertTrue(body.startswith("Notes"))
+                tag.assert_called_once_with("2.1.0")
+                api.assert_called_once_with("releases/generate-notes", payload)
 
     def test_real_unsigned_package_metadata_and_tampered_hashes(self):
         with workspace():

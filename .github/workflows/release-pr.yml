@@ -1,0 +1,86 @@
+name: Release PR
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  candidate:
+    name: Check version-only change
+    if: startsWith(github.head_ref, 'release/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      target: ${{ steps.candidate.outputs.target }}
+      version: ${{ steps.candidate.outputs.version }}
+    steps:
+      - name: Checkout trusted base helpers
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate release PR
+        id: candidate
+        run: python3 scripts/release/release_pr.py validate-pr
+
+  checks:
+    name: Test and build release
+    needs: candidate
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: read
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      RELEASE_VERSION: ${{ needs.candidate.outputs.version }}
+      RELEASE_BASE_COMMIT: ${{ needs.candidate.outputs.target }}
+      RELEASE_REGISTRY: pypi
+      RELEASE_PRODUCTION_FLAG: '--production'
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout exact release PR head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.candidate.outputs.target }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check blockers before validation
+        run: python3 scripts/release/capture.py command python3 scripts/release/pipeline.py blockers
+      - name: Validate release
+        uses: ./.github/actions/release-validate
+      - name: Recheck blockers after validation
+        run: python3 scripts/release/capture.py command python3 scripts/release/pipeline.py blockers
+      - name: Upload sanitized validation logs
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: validation-logs-${{ github.run_attempt }}
+          path: release-logs/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  validation:
+    # release_pr.py requires this exact job name before publication.
+    name: Release PR validation
+    needs: [candidate, checks]
+    if: always() && startsWith(github.head_ref, 'release/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require all release checks
+        env:
+          CANDIDATE: ${{ needs.candidate.result }}
+          CHECKS: ${{ needs.checks.result }}
+        run: |
+          test "$CANDIDATE" = success
+          test "$CHECKS" = success
