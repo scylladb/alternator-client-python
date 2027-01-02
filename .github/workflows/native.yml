@@ -41,7 +41,7 @@ jobs:
       - uses: actions/setup-python@83679a892e2d95755f2dac6acb0bfd1e9ac5d548 # v6.1.0
         with:
           python-version: '3.11'
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: inputs.source-bundle-artifact != ''
         with:
           name: ${{ inputs.source-bundle-artifact }}
@@ -91,7 +91,7 @@ jobs:
         run: |
           python scripts/native/ci.py core-checks --commit "$SOURCE_COMMIT" --run-id "$ORIGINAL_RUN_ID" \
             --wheels dist-core --base dist-base --startup-context dist-core/startup-context.json --output core-evidence
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.artifact-prefix }}-core
           path: core-evidence/*
@@ -102,7 +102,7 @@ jobs:
           python -m pip install pytest==8.4.2 '.[async]'
           python -m unittest discover -s scripts/native -p 'test_*.py' -v
           python -m pytest tests/unit/test_native_interface.py -q
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.artifact-prefix }}-base
           path: dist-base/*
@@ -155,7 +155,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           architecture: ${{ matrix.platform == 'macos_arm64' && 'arm64' || 'x64' }}
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: inputs.source-bundle-artifact != ''
         with:
           name: ${{ inputs.source-bundle-artifact }}
@@ -169,7 +169,7 @@ jobs:
         run: python scripts/native/ci.py restore-bundle --bundle "$SOURCE_BUNDLE" --commit "$SOURCE_COMMIT"
       - name: Require exact source
         run: python scripts/native/ci.py source --commit "$SOURCE_COMMIT"
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ inputs.artifact-prefix }}-base
           path: dist-base
@@ -266,7 +266,7 @@ jobs:
       - name: Stop Linux integration targets
         if: always() && matrix.python == '3.11' && runner.os == 'Linux'
         run: docker compose down -v
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.artifact-prefix }}-cell-${{ matrix.python }}-${{ matrix.platform }}
           path: dist-native/*
@@ -292,7 +292,7 @@ jobs:
       - uses: actions/setup-python@83679a892e2d95755f2dac6acb0bfd1e9ac5d548 # v6.1.0
         with:
           python-version: '3.11'
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: inputs.source-bundle-artifact != ''
         with:
           name: ${{ inputs.source-bundle-artifact }}
@@ -304,15 +304,15 @@ jobs:
           SOURCE_BUNDLE: ${{ runner.temp }}/native-prepared-source/release-source.bundle
         shell: bash
         run: python scripts/native/ci.py restore-bundle --bundle "$SOURCE_BUNDLE" --commit "$SOURCE_COMMIT"
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: ${{ inputs.artifact-prefix }}-cell-*
           path: cells
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ inputs.artifact-prefix }}-core
           path: core-evidence
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ inputs.artifact-prefix }}-base
           path: dist-base
@@ -355,7 +355,7 @@ jobs:
               --deny-self-hosted-runners
           done
           cp "$ATTESTATION_BUNDLE" native-attestation.sigstore.json
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.artifact-prefix }}-complete
           path: |
